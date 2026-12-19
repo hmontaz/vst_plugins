@@ -7,11 +7,13 @@ namespace EditorColours
 // Application-defined colours use 0xAARRGGBB; AA controls opacity.
 // Unspecified component colours come from JUCE, and icon colours are in the SVG assets.
 
-// Editor and status bar backgrounds, icon buttons, and selected mapping rows.
+// Editor and status bar backgrounds, edit border, icon buttons, and selected mapping rows.
 inline const juce::Colour background { 0xff20242c };
 inline const juce::Colour statusBackground { 0xff292f38 };
 inline const juce::Colour controlBackground { 0xff343b48 };
+inline const juce::Colour buttonHover { 0x40ffffff };
 inline const juce::Colour selection { 0xff246a94 };
+inline const juce::Colour editModeBorder { 0xff55c5ff };
 
 // Headings and labels, subtitles and version, status messages, and empty title text.
 inline const juce::Colour text { 0xffffffff };

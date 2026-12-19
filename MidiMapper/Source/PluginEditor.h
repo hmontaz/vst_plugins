@@ -18,17 +18,27 @@ public:
 private:
     enum class StatusKind { none, info, error };
 
+    class ButtonLookAndFeel : public juce::LookAndFeel_V4
+    {
+    public:
+        void drawDrawableButton(juce::Graphics&, juce::DrawableButton&, bool highlighted, bool down) override;
+        void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&,
+                                  bool highlighted, bool down) override;
+        void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;
+    };
+
     class SelectionKeyboard : public juce::MidiKeyboardComponent
     {
     public:
-        explicit SelectionKeyboard(juce::MidiKeyboardState& state)
-            : MidiKeyboardComponent(state, juce::MidiKeyboardComponent::horizontalKeyboard) {}
+        explicit SelectionKeyboard(juce::MidiKeyboardState& state);
 
         std::function<void(int)> onNoteClicked;
         void setPreviewNotes(const std::array<bool, 128>& notes, juce::Colour colour);
         void drawPreviewMarkers(juce::Graphics& graphics) const;
         bool mouseDownOnKey(int note, const juce::MouseEvent& event) override;
         bool mouseDraggedToKey(int note, const juce::MouseEvent& event) override;
+        void drawUpDownButton(juce::Graphics&, int width, int height, bool mouseOver,
+                              bool buttonDown, bool movesOctavesUp) override;
 
     private:
         std::array<bool, 128> previewNotes {};
@@ -50,12 +60,23 @@ private:
         bool selected = false;
     };
 
+    class MappingList : public juce::ListBox
+    {
+    public:
+        explicit MappingList(MidiMapperEditor& editor);
+        bool keyPressed(const juce::KeyPress& key) override;
+
+    private:
+        MidiMapperEditor& owner;
+    };
+
     void timerCallback() override;
     void changeListenerCallback(juce::ChangeBroadcaster* source) override;
     int getNumRows() override;
     void paintListBoxItem(int row, juce::Graphics& graphics, int width, int height, bool selected) override;
     juce::Component* refreshComponentForRow(int row, bool selected, juce::Component* existing) override;
     void selectedRowsChanged(int row) override;
+    void listBoxItemClicked(int row, const juce::MouseEvent&) override;
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override;
     int getDraftRow() const;
     juce::String getRowLabel(int row) const;
@@ -72,9 +93,14 @@ private:
     void updateControls();
     void updateMappingPreview();
     void updateOutputKeyboard();
+    void auditionSelection(int row);
+    void restoreEditorSize();
+    void configureButton(juce::Button& button);
 
     MidiMapperProcessor& processor;
-    juce::ToggleButton latchButton { "Latch" };
+    ButtonLookAndFeel buttonLookAndFeel;
+    juce::DrawableButton latchButton { "Latch", juce::DrawableButton::ImageFitted };
+    juce::DrawableButton monitorButton { "Monitor", juce::DrawableButton::ImageFitted };
     juce::DrawableButton learnButton { "Learn", juce::DrawableButton::ImageFitted };
     juce::DrawableButton clearButton { "Clear", juce::DrawableButton::ImageFitted };
     juce::MidiKeyboardState keyboardState;
@@ -83,7 +109,7 @@ private:
     juce::DrawableButton outputClearButton { "Clear output", juce::DrawableButton::ImageFitted };
     juce::MidiKeyboardState outputKeyboardState;
     SelectionKeyboard outputKeyboard { outputKeyboardState };
-    juce::ListBox mapList { "Mappings", this };
+    MappingList mapList { *this };
     juce::TextButton addButton { "Add" };
     juce::TextButton deleteButton { "Delete" };
     juce::TextButton upButton { "Up" };
@@ -104,10 +130,12 @@ private:
     std::uint64_t displayedRevision = 0;
     std::uint64_t editingRevision = 0;
     std::uint64_t lastMatchSequence = 0;
+    std::uint64_t lastStateRestoreGeneration = 0;
     juce::uint32 infoStatusStartedAt = 0;
     int editingIndex = -1;
     StatusKind statusKind = StatusKind::none;
     bool editing = false;
+    bool restoringEditorSize = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MidiMapperEditor)
 };

@@ -21,13 +21,24 @@ RoutingState MappingStore::copyState() const
     return *current.load();
 }
 
-void MappingStore::replaceState(std::vector<NoteMapping> mappings, bool latchEnabled)
+void MappingStore::replaceState(std::vector<NoteMapping> mappings, const MappingState::Settings& settings)
 {
     const std::lock_guard<std::mutex> lock(mutex);
     auto next = std::make_unique<RoutingState>(*current.load());
     next->mappings = std::move(mappings);
-    next->latchEnabled = latchEnabled;
+    next->latchEnabled = settings.latchEnabled;
+    next->monitorEnabled = settings.monitorEnabled;
     ++next->panicGeneration;
+    publish(std::move(next));
+}
+
+void MappingStore::setMonitorEnabled(bool enabled)
+{
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (current.load()->monitorEnabled == enabled)
+        return;
+    auto next = std::make_unique<RoutingState>(*current.load());
+    next->monitorEnabled = enabled;
     publish(std::move(next));
 }
 
