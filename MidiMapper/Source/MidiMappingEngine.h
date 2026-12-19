@@ -1,0 +1,33 @@
+#pragma once
+
+#include "MappingStore.h"
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <array>
+#include <bitset>
+#include <optional>
+
+class MidiMappingEngine
+{
+public:
+    void prepare();
+    void reset() noexcept;
+    std::optional<int> process(juce::MidiBuffer& midi, const RoutingState& routing);
+
+private:
+    struct ActiveInput
+    {
+        std::bitset<128> outputNotes;
+        int outputChannel = 0;
+        unsigned int heldCount = 0;
+        int mappingIndex = -1;
+    };
+
+    void panic(int samplePosition);
+    void releaseInput(int channel, int note, int samplePosition);
+
+    std::array<std::array<ActiveInput, 128>, 16> activeInputs {};
+    std::array<std::array<unsigned int, 128>, 16> passthroughInputs {};
+    std::array<std::array<unsigned int, 128>, 16> outputReferences {};
+    std::uint64_t appliedPanicGeneration = 0;
+    juce::MidiBuffer outputBuffer;
+};
