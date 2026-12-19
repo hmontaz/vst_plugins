@@ -1,0 +1,160 @@
+#include "MidiMappingEngine.h"
+
+void MidiMappingEngine::prepare()
+{
+    reset();
+    outputBuffer.ensureSize(65536);
+}
+
+void MidiMappingEngine::reset() noexcept
+{
+    for (auto& channel : activeInputs)
+        for (auto& input : channel)
+        {
+            input.outputNotes.reset();
+            input.outputChannel = 0;
+            input.heldCount = 0;
+            input.mappingIndex = -1;
+        }
+    for (auto& channel : outputReferences)
+        channel.fill(0);
+    for (auto& channel : passthroughInputs)
+        channel.fill(0);
+}
+
+void MidiMappingEngine::panic(int samplePosition)
+{
+    for (int channel = 1; channel <= 16; ++channel)
+        outputBuffer.addEvent(juce::MidiMessage::allSoundOff(channel), samplePosition);
+    reset();
+}
+
+void MidiMappingEngine::releaseInput(int channel, int note, int samplePosition)
+{
+    auto& input = activeInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+    if (input.outputChannel == 0 || --input.heldCount != 0)
+        return;
+    auto& references = outputReferences[static_cast<std::size_t>(input.outputChannel - 1)];
+    for (int outputNote = 0; outputNote < 128; ++outputNote)
+        if (input.outputNotes.test(static_cast<std::size_t>(outputNote)))
+        {
+            auto& count = references[static_cast<std::size_t>(outputNote)];
+            if (--count == 0)
+                outputBuffer.addEvent(juce::MidiMessage::noteOff(input.outputChannel, outputNote), samplePosition);
+        }
+    input.outputNotes.reset();
+    input.outputChannel = 0;
+    input.mappingIndex = -1;
+}
+
+std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const RoutingState& routing)
+{
+    std::optional<int> matchedIndex;
+    outputBuffer.clear();
+    if (routing.panicGeneration != appliedPanicGeneration)
+    {
+        panic(0);
+        appliedPanicGeneration = routing.panicGeneration;
+    }
+
+    for (const auto metadata : midi)
+    {
+        if (metadata.numBytes != 3 || (metadata.data[0] & 0xf0) == 0xf0)
+        {
+            outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+            continue;
+        }
+        const auto message = metadata.getMessage();
+        const auto channel = message.getChannel();
+        if (channel < 1 || channel > 16)
+        {
+            outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+            continue;
+        }
+        if (routing.editing)
+        {
+            auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)];
+            if (message.isNoteOn())
+                ++passed[static_cast<std::size_t>(message.getNoteNumber())];
+            else if (message.isNoteOff())
+            {
+                auto& count = passed[static_cast<std::size_t>(message.getNoteNumber())];
+                if (count != 0)
+                    --count;
+            }
+            else if (message.isAllNotesOff() || message.isAllSoundOff())
+                passed.fill(0);
+            outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+        }
+        else if (message.isNoteOn())
+        {
+            matchedIndex = -1;
+            const auto note = message.getNoteNumber();
+            auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+            if (passed != 0)
+            {
+                ++passed;
+                outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+                continue;
+            }
+            auto& input = activeInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+            if (input.outputChannel != 0)
+            {
+                ++input.heldCount;
+                matchedIndex = input.mappingIndex;
+                continue;
+            }
+            for (std::size_t index = 0; index < routing.mappings.size(); ++index)
+            {
+                const auto& mapping = routing.mappings[index];
+                if (! mapping.isComplete() || (mapping.inputChannel != 0 && mapping.inputChannel != channel)
+                    || ! mapping.matchesInputNote(note))
+                    continue;
+                input.outputChannel = mapping.outputChannel == 0 ? channel : mapping.outputChannel;
+                input.heldCount = 1;
+                input.mappingIndex = static_cast<int>(index);
+                matchedIndex = input.mappingIndex;
+                auto& references = outputReferences[static_cast<std::size_t>(input.outputChannel - 1)];
+                for (int outputNote = 0; outputNote < 128; ++outputNote)
+                    if (mapping.outputNotes[static_cast<std::size_t>(outputNote)])
+                    {
+                        input.outputNotes.set(static_cast<std::size_t>(outputNote));
+                        if (references[static_cast<std::size_t>(outputNote)]++ == 0)
+                            outputBuffer.addEvent(juce::MidiMessage::noteOn(
+                                input.outputChannel, outputNote, message.getVelocity()), metadata.samplePosition);
+                    }
+                break;
+            }
+        }
+        else if (message.isNoteOff())
+        {
+            const auto note = message.getNoteNumber();
+            auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+            if (passed != 0)
+            {
+                --passed;
+                outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+            }
+            else
+                releaseInput(channel, note, metadata.samplePosition);
+        }
+        else
+        {
+            if (message.isAllNotesOff() || message.isAllSoundOff())
+            {
+                for (int note = 0; note < 128; ++note)
+                {
+                    auto& input = activeInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+                    if (input.outputChannel != 0)
+                        input.heldCount = 1;
+                    releaseInput(channel, note, metadata.samplePosition);
+                }
+                passthroughInputs[static_cast<std::size_t>(channel - 1)].fill(0);
+            }
+            outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+        }
+    }
+    midi.clear();
+    midi.addEvents(outputBuffer, 0, -1, 0);
+    return matchedIndex;
+}
