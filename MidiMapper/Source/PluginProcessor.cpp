@@ -1,12 +1,20 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "MonitorSettings.h"
+#include <cmath>
 
 MidiMapperProcessor::MidiMapperProcessor() : AudioProcessor(BusesProperties()) {}
 
-void MidiMapperProcessor::prepareToPlay(double, int)
+void MidiMapperProcessor::prepareToPlay(double sampleRate, int)
 {
+    static_assert(MonitorSettings::durationMs > 0, "Monitor duration must be positive");
+    static_assert(MonitorSettings::velocity >= 1 && MonitorSettings::velocity <= 127,
+                  "Monitor velocity must be a MIDI velocity");
     clearNotes();
     mappingEngine.prepare();
+    monitorDurationSamples = juce::jmax<std::int64_t>(
+        1, static_cast<std::int64_t>(std::llround(sampleRate * MonitorSettings::durationMs / 1000.0)));
+    consumedMonitorRequest = monitorRequestSequence.load();
 }
 
 void MidiMapperProcessor::releaseResources()
@@ -18,7 +26,8 @@ void MidiMapperProcessor::releaseResources()
 void MidiMapperProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     const auto state = mappingStore.copyState();
-    destination = MappingState::serialize(state.mappings, state.latchEnabled);
+    const auto [width, height] = getEditorSize();
+    destination = MappingState::serialize(state.mappings, { state.latchEnabled, state.monitorEnabled, width, height });
 }
 
 void MidiMapperProcessor::setStateInformation(const void* data, int size)
@@ -26,14 +35,17 @@ void MidiMapperProcessor::setStateInformation(const void* data, int size)
     if (size == 0)
         return;
     std::vector<NoteMapping> restored;
-    bool restoredLatch = false;
-    const auto result = MappingState::deserialize(data, size, restored, restoredLatch);
+    MappingState::Settings settings;
+    const auto result = MappingState::deserialize(data, size, restored, settings);
     if (result.failed())
     {
         juce::Logger::writeToLog("Cannot restore MIDI Mapper state: " + result.getErrorMessage());
         return;
     }
-    mappingStore.replaceState(std::move(restored), restoredLatch);
+    editorSize.store((static_cast<std::uint64_t>(settings.windowWidth) << 32)
+                     | static_cast<std::uint32_t>(settings.windowHeight));
+    mappingStore.replaceState(std::move(restored), settings);
+    ++stateRestoreGeneration;
 }
 
 void MidiMapperProcessor::setLatchEnabled(bool enabled)
@@ -44,6 +56,41 @@ void MidiMapperProcessor::setLatchEnabled(bool enabled)
 bool MidiMapperProcessor::isLatchEnabled() const
 {
     return mappingStore.copyState().latchEnabled;
+}
+
+void MidiMapperProcessor::setMonitorEnabled(bool enabled)
+{
+    mappingStore.setMonitorEnabled(enabled);
+}
+
+bool MidiMapperProcessor::isMonitorEnabled() const
+{
+    return mappingStore.copyState().monitorEnabled;
+}
+
+void MidiMapperProcessor::requestMonitor(int row, std::uint64_t revision) noexcept
+{
+    ++monitorRequestSequence;
+    monitorRequestRow.store(row);
+    monitorRequestRevision.store(revision);
+    ++monitorRequestSequence;
+}
+
+void MidiMapperProcessor::setEditorSize(int width, int height) noexcept
+{
+    if (width > 0 && height > 0)
+        editorSize.store((static_cast<std::uint64_t>(width) << 32) | static_cast<std::uint32_t>(height));
+}
+
+std::pair<int, int> MidiMapperProcessor::getEditorSize() const noexcept
+{
+    const auto size = editorSize.load();
+    return { static_cast<int>(size >> 32), static_cast<int>(size & 0xffffffffu) };
+}
+
+std::uint64_t MidiMapperProcessor::getStateRestoreGeneration() const noexcept
+{
+    return stateRestoreGeneration.load();
 }
 
 std::vector<NoteMapping> MidiMapperProcessor::getMappings(std::uint64_t* revision) const
@@ -239,7 +286,7 @@ bool MidiMapperProcessor::isOutputLearnEnabled() const noexcept
     return outputLearnEnabled.load(std::memory_order_relaxed);
 }
 
-void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer& midi)
+void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi)
 {
     for (const auto metadata : midi)
     {
@@ -285,7 +332,23 @@ void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuff
 
     }
     const auto& routing = mappingStore.acquire();
-    const auto matchedRow = mappingEngine.process(midi, routing);
+    std::optional<int> monitorRequest;
+    if (audio.getNumSamples() > 0)
+    {
+        const auto sequence = monitorRequestSequence.load();
+        if ((sequence & 1u) == 0 && sequence != consumedMonitorRequest)
+        {
+            const auto row = monitorRequestRow.load();
+            const auto revision = monitorRequestRevision.load();
+            if (sequence == monitorRequestSequence.load())
+            {
+                monitorRequest = revision == routing.revision ? row : -1;
+                consumedMonitorRequest = sequence;
+            }
+        }
+    }
+    const auto matchedRow = mappingEngine.process(midi, routing, audio.getNumSamples(),
+                                                   monitorRequest, monitorDurationSamples);
     latchedInput.store(mappingEngine.getLatchedInput(), std::memory_order_relaxed);
     if (matchedRow.has_value())
     {

@@ -6,6 +6,129 @@
 
 void runPluginEditorTests(TestContext& check)
 {
+    {
+        auto monitored = std::make_unique<MidiMapperProcessor>();
+        monitored->prepareToPlay(1000.0, 128);
+        NoteMapping first;
+        first.inputNotes[60] = true;
+        first.outputNotes[64] = true;
+        NoteMapping second;
+        second.inputNotes[61] = true;
+        second.outputNotes[67] = true;
+        monitored->setMappings({ first, second });
+        auto monitorEditor = std::make_unique<MidiMapperEditor>(*monitored);
+        juce::ListBox* list = nullptr;
+        juce::DrawableButton* monitor = nullptr;
+        juce::DrawableButton* latch = nullptr;
+        juce::MidiKeyboardComponent* inputKeyboard = nullptr;
+        juce::MidiKeyboardComponent* outputKeyboard = nullptr;
+        for (auto* child : monitorEditor->getChildren())
+        {
+            if (auto* candidate = dynamic_cast<juce::ListBox*>(child))
+                list = candidate;
+            if (auto* candidate = dynamic_cast<juce::MidiKeyboardComponent*>(child))
+            {
+                if (candidate->getName() == "Input keyboard") inputKeyboard = candidate;
+                if (candidate->getName() == "Output keyboard") outputKeyboard = candidate;
+            }
+            if (auto* candidate = dynamic_cast<juce::DrawableButton*>(child))
+            {
+                if (candidate->getButtonText() == "Monitor") monitor = candidate;
+                if (candidate->getButtonText() == "Latch") latch = candidate;
+            }
+        }
+        check(list != nullptr && monitor != nullptr && latch != nullptr
+                  && monitor->getNormalImage() != nullptr && latch->getNormalImage() != nullptr
+                  && monitor->getTooltip().isNotEmpty() && latch->getTooltip().isNotEmpty(),
+              "Latch and monitor must have accessible icon buttons");
+        check(inputKeyboard != nullptr && outputKeyboard != nullptr, "Both keyboards must be present");
+        if (monitor != nullptr && inputKeyboard != nullptr && outputKeyboard != nullptr)
+        {
+            const auto inOutputSection = [&]
+            {
+                return monitor->getY() >= inputKeyboard->getBottom()
+                    && monitor->getBottom() <= outputKeyboard->getY();
+            };
+            check(inOutputSection(), "Monitor must be positioned in the output section");
+            monitorEditor->setBoundsConstrained({ 0, 0, 1200, 700 });
+            check(inOutputSection(), "Monitor must remain in the output section after resizing");
+        }
+        juce::AudioBuffer<float> audio(0, 128);
+        const auto render = [&](std::initializer_list<juce::MidiMessage> input = {})
+        {
+            juce::MidiBuffer buffer;
+            for (const auto& message : input)
+                buffer.addEvent(message, 17);
+            monitored->processBlock(audio, buffer);
+            std::vector<juce::MidiMessage> result;
+            for (const auto event : buffer)
+                result.push_back(event.getMessage());
+            return result;
+        };
+        render();
+        if (list != nullptr && monitor != nullptr)
+        {
+            monitor->setToggleState(true, juce::sendNotificationSync);
+            list->selectRow(1);
+            check(render().empty(), "Programmatic row selection must not audition");
+            auto* row = list->getComponentForRowNumber(1);
+            auto* target = row != nullptr ? row->getParentComponent() : nullptr;
+            check(target != nullptr, "The selected mapping row must be clickable");
+            if (target != nullptr)
+            {
+                const juce::Point<float> position(10.0f, 10.0f);
+                const auto time = juce::Time::getCurrentTime();
+                const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(), position,
+                                             juce::ModifierKeys::leftButtonModifier, 1.0f,
+                                             0.0f, 0.0f, 0.0f, 0.0f, target, target,
+                                             time, position, time, 1, false);
+                target->mouseDown(event);
+                target->mouseUp(event);
+                const auto played = render();
+                check(played.size() == 1 && played[0].isNoteOn() && played[0].getNoteNumber() == 67,
+                      "Clicking an already-selected mapping must audition it");
+            }
+            monitor->setToggleState(false, juce::sendNotificationSync);
+            render();
+            monitor->setToggleState(true, juce::sendNotificationSync);
+            list->keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+            const auto played = render();
+            check(played.size() == 1 && played[0].isNoteOn() && played[0].getNoteNumber() == 64,
+                  "Keyboard row selection must audition the selected mapping");
+            monitor->setToggleState(false, juce::sendNotificationSync);
+            render();
+            monitor->setToggleState(true, juce::sendNotificationSync);
+            render({ juce::MidiMessage::noteOn(1, 61, static_cast<juce::uint8>(90)) });
+            for (int attempt = 0; attempt < 20 && list->getSelectedRow() != 1; ++attempt)
+            {
+                juce::Thread::sleep(20);
+                juce::Timer::callPendingTimersSynchronously();
+            }
+            check(list->getSelectedRow() == 1, "Incoming MIDI must still select its matching row");
+            const auto released = render({ juce::MidiMessage::noteOff(1, 61) });
+            check(released.size() == 1 && released[0].isNoteOff() && render().empty(),
+                  "MIDI-driven selection must not trigger an audition");
+        }
+        monitorEditor->setBoundsConstrained({ 0, 0, 1200, 700 });
+        juce::MemoryBlock state;
+        monitored->getStateInformation(state);
+        auto restored = std::make_unique<MidiMapperProcessor>();
+        restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        auto restoredEditor = std::make_unique<MidiMapperEditor>(*restored);
+        check(restoredEditor->getWidth() == 1200 && restoredEditor->getHeight() == 700,
+              "Reopening an editor must restore the saved dimensions");
+        monitored->setEditorSize(1300, 800);
+        monitored->getStateInformation(state);
+        restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        for (int attempt = 0; attempt < 20 && restoredEditor->getWidth() != 1300; ++attempt)
+        {
+            juce::Thread::sleep(20);
+            juce::Timer::callPendingTimersSynchronously();
+        }
+        check(restoredEditor->getWidth() == 1300 && restoredEditor->getHeight() == 800,
+              "Loading project state must update the size of an open editor");
+    }
+
     MidiMapperProcessor processor;
     juce::AudioBuffer<float> audio(0, 128);
     juce::MidiBuffer midi;

@@ -6,7 +6,8 @@ saved with the DAW project; each plugin instance has its own mappings.
 The keyboard displays notes from all 16 MIDI channels. Use the arrows at either
 keyboard's edges to scroll both across the full MIDI note range. Add a mapping or use Edit on a
 list row to choose input notes and an output chord. Click keys or use Learn to
-select notes; Clear removes the selection. Only one keyboard learns at a time.
+select notes; Clear removes the selection. A coloured border indicates edit mode.
+Only one keyboard learns at a time.
 Add starts both sides with the MIDI notes currently held, if any.
 Choose an input channel or Any, and an output channel or Same as input. A title
 is optional; otherwise the list shows input notes and the output chord, separated by
@@ -36,6 +37,14 @@ stops the current chord. Latch is global to the plugin instance and is saved in
 the project's JSON state; it is disabled for older projects by default. Latch
 does not affect edit-mode passthrough.
 
+The speaker button beside Output chord enables Monitor: clicking a mapping or selecting it with the
+keyboard plays its output chord briefly. MIDI-driven selection does not audition.
+Monitor is saved with the project and defaults to off for older projects.
+An audition uses the mapping's output channel, or its input channel when output
+is set to Same as input; if both are unrestricted, it uses channel 1.
+The duration and velocity can be changed in `Source\MonitorSettings.h` and
+require rebuilding the plugin.
+
 The first complete matching mapping plays its output chord with the input
 velocity. The list selects the most recently triggered mapping, or clears the
 selection when an input note has no match. Its Edit button appears only while
@@ -47,13 +56,14 @@ map order or toggling Latch sends all-sound-off on all 16 channels. The keyboard
 monitors poll at 30 Hz, so short notes may not appear in normal mode. Sustain pedal state is
 passed through but is not visualized.
 Drag the bottom-right corner to resize the window up to twice its initial height;
-the keyboards keep their height and the mapping list grows vertically.
+the keyboards keep their height and the mapping list grows vertically. Window
+size is saved with the project.
 
-The Learn and Clear icons are SVG files in `Assets`. Edit them and rebuild the
+The Learn, Clear, Latch and Monitor icons are SVG files in `Assets`. Edit them and rebuild the
 plugin to update their appearance. Hover over either icon to see its tooltip.
 Application-defined editor colours are collected in `Source\EditorColours.h`.
 Editor dimensions and font sizes are collected in `Source\EditorSizes.h`.
-Status bar messages are collected in `Source\EditorMessages.h`.
+Status bar messages and tooltips are collected in `Source\EditorMessages.h`.
 
 ## Build on Windows
 

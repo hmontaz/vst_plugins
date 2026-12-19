@@ -1,4 +1,5 @@
 #include "MidiMappingEngine.h"
+#include "MonitorSettings.h"
 
 void MidiMappingEngine::prepare()
 {
@@ -20,6 +21,9 @@ void MidiMappingEngine::reset() noexcept
         channel.fill(0);
     for (auto& channel : passthroughInputs)
         channel.fill(0);
+    monitorNotes.reset();
+    monitorRemainingSamples = 0;
+    monitorChannel = 0;
     latchedChannel = 0;
     latchedNote = -1;
 }
@@ -49,7 +53,44 @@ void MidiMappingEngine::releaseInput(int channel, int note, int samplePosition)
     input.mappingIndex = -1;
 }
 
-std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const RoutingState& routing)
+void MidiMappingEngine::releaseMonitor(int samplePosition)
+{
+    if (monitorChannel == 0)
+        return;
+    auto& references = outputReferences[static_cast<std::size_t>(monitorChannel - 1)];
+    for (int note = 0; note < 128; ++note)
+        if (monitorNotes.test(static_cast<std::size_t>(note)))
+        {
+            auto& count = references[static_cast<std::size_t>(note)];
+            if (--count == 0)
+                outputBuffer.addEvent(juce::MidiMessage::noteOff(monitorChannel, note), samplePosition);
+        }
+    monitorNotes.reset();
+    monitorRemainingSamples = 0;
+    monitorChannel = 0;
+}
+
+void MidiMappingEngine::startMonitor(const NoteMapping& mapping, std::int64_t durationSamples)
+{
+    monitorChannel = mapping.outputChannel != 0 ? mapping.outputChannel
+                     : mapping.inputChannel != 0 ? mapping.inputChannel : 1;
+    monitorRemainingSamples = durationSamples;
+    auto& references = outputReferences[static_cast<std::size_t>(monitorChannel - 1)];
+    for (int note = 0; note < 128; ++note)
+        if (mapping.outputNotes[static_cast<std::size_t>(note)])
+        {
+            monitorNotes.set(static_cast<std::size_t>(note));
+            if (references[static_cast<std::size_t>(note)]++ == 0)
+                outputBuffer.addEvent(juce::MidiMessage::noteOn(
+                    monitorChannel, note, static_cast<juce::uint8>(MonitorSettings::velocity)), 0);
+        }
+    if (monitorNotes.none())
+        monitorChannel = 0;
+}
+
+std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const RoutingState& routing, int numSamples,
+                                              std::optional<int> monitorRequest,
+                                              std::int64_t monitorDurationSamples)
 {
     std::optional<int> matchedIndex;
     outputBuffer.clear();
@@ -59,8 +100,20 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
         appliedPanicGeneration = routing.panicGeneration;
     }
 
+    if (numSamples > 0)
+    {
+        if (! routing.monitorEnabled || routing.editing || monitorRequest.has_value())
+            releaseMonitor(0);
+        if (monitorRequest.has_value() && routing.monitorEnabled && ! routing.editing
+            && *monitorRequest >= 0 && *monitorRequest < static_cast<int>(routing.mappings.size()))
+            startMonitor(routing.mappings[static_cast<std::size_t>(*monitorRequest)], monitorDurationSamples);
+    }
+
     for (const auto metadata : midi)
     {
+        if (monitorChannel != 0 && monitorRemainingSamples < numSamples
+            && monitorRemainingSamples <= metadata.samplePosition)
+            releaseMonitor(static_cast<int>(monitorRemainingSamples));
         if (metadata.numBytes != 3 || (metadata.data[0] & 0xf0) == 0xf0)
         {
             outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
@@ -73,6 +126,8 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
             outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
             continue;
         }
+        if ((message.isAllNotesOff() || message.isAllSoundOff()) && channel == monitorChannel)
+            releaseMonitor(metadata.samplePosition);
         if (routing.editing)
         {
             auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)];
@@ -175,6 +230,10 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
             outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
         }
     }
+    if (monitorChannel != 0 && monitorRemainingSamples < numSamples)
+        releaseMonitor(static_cast<int>(monitorRemainingSamples));
+    if (monitorChannel != 0)
+        monitorRemainingSamples -= numSamples;
     midi.clear();
     midi.addEvents(outputBuffer, 0, -1, 0);
     return matchedIndex;

@@ -68,11 +68,19 @@ bool readSide(const juce::var& value, int& channel, std::array<bool, 128>& notes
 }
 }
 
-juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappings, bool latchEnabled)
+juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappings, const Settings& settings)
 {
     auto* root = new juce::DynamicObject();
     root->setProperty("version", 1);
-    root->setProperty("latchEnabled", latchEnabled);
+    root->setProperty("latchEnabled", settings.latchEnabled);
+    root->setProperty("monitorEnabled", settings.monitorEnabled);
+    if (settings.windowWidth > 0 && settings.windowHeight > 0)
+    {
+        auto* window = new juce::DynamicObject();
+        window->setProperty("width", settings.windowWidth);
+        window->setProperty("height", settings.windowHeight);
+        root->setProperty("window", juce::var(window));
+    }
     juce::Array<juce::var> entries;
     for (const auto& mapping : mappings)
     {
@@ -90,7 +98,7 @@ juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappin
 }
 
 juce::Result MappingState::deserialize(const void* data, int size, std::vector<NoteMapping>& mappings,
-                                       bool& latchEnabled)
+                                       Settings& settings)
 {
     if (data == nullptr || size <= 0)
         return juce::Result::fail("Mapping state is empty");
@@ -106,13 +114,34 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
     const auto* entries = root->getProperty("maps").getArray();
     if (entries == nullptr)
         return juce::Result::fail("Mapping state must contain a maps array");
-    bool decodedLatch = false;
+    Settings decodedSettings;
     if (root->hasProperty("latchEnabled"))
     {
         const auto value = root->getProperty("latchEnabled");
         if (! value.isBool())
             return juce::Result::fail("Invalid latch setting in plugin state");
-        decodedLatch = static_cast<bool>(value);
+        decodedSettings.latchEnabled = static_cast<bool>(value);
+    }
+    if (root->hasProperty("monitorEnabled"))
+    {
+        const auto value = root->getProperty("monitorEnabled");
+        if (! value.isBool())
+            return juce::Result::fail("Invalid monitor setting in plugin state");
+        decodedSettings.monitorEnabled = static_cast<bool>(value);
+    }
+    if (root->hasProperty("window"))
+    {
+        const auto* window = root->getProperty("window").getDynamicObject();
+        if (window == nullptr || ! window->hasProperty("width") || ! window->hasProperty("height"))
+            return juce::Result::fail("Invalid window size in plugin state");
+        const auto width = window->getProperty("width");
+        const auto height = window->getProperty("height");
+        if (! (width.isInt() || width.isInt64()) || ! (height.isInt() || height.isInt64())
+            || static_cast<juce::int64>(width) <= 0 || static_cast<juce::int64>(width) > 10000
+            || static_cast<juce::int64>(height) <= 0 || static_cast<juce::int64>(height) > 10000)
+            return juce::Result::fail("Invalid window size in plugin state");
+        decodedSettings.windowWidth = static_cast<int>(width);
+        decodedSettings.windowHeight = static_cast<int>(height);
     }
 
     std::vector<NoteMapping> decoded;
@@ -137,6 +166,6 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
         decoded.push_back(std::move(mapping));
     }
     mappings = std::move(decoded);
-    latchEnabled = decodedLatch;
+    settings = decodedSettings;
     return juce::Result::ok();
 }

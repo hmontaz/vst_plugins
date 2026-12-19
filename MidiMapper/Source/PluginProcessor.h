@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <utility>
 
 class MidiMapperProcessor final : public juce::AudioProcessor
 {
@@ -39,6 +40,12 @@ public:
     bool getLastMappingMatch(std::uint64_t& sequence, std::uint64_t& revision, int& row) const noexcept;
     void setLatchEnabled(bool enabled);
     bool isLatchEnabled() const;
+    void setMonitorEnabled(bool enabled);
+    bool isMonitorEnabled() const;
+    void requestMonitor(int row, std::uint64_t revision) noexcept;
+    void setEditorSize(int width, int height) noexcept;
+    std::pair<int, int> getEditorSize() const noexcept;
+    std::uint64_t getStateRestoreGeneration() const noexcept;
 
     std::uint16_t getNoteChannels(int note) const noexcept;
     std::uint16_t getDisplayedNoteChannels(int note) const noexcept;
@@ -64,6 +71,13 @@ private:
     std::atomic<std::uint64_t> matchRevision { 0 };
     std::atomic<int> matchRow { -1 };
     std::atomic<int> latchedInput { -1 };
+    std::atomic<std::uint64_t> monitorRequestSequence { 0 };
+    std::atomic<std::uint64_t> monitorRequestRevision { 0 };
+    std::atomic<int> monitorRequestRow { -1 };
+    std::uint64_t consumedMonitorRequest = 0;
+    std::int64_t monitorDurationSamples = 1;
+    std::atomic<std::uint64_t> editorSize { 0 };
+    std::atomic<std::uint64_t> stateRestoreGeneration { 0 };
     std::array<std::atomic<std::uint16_t>, 128> notes {};
     std::array<std::atomic<std::uint16_t>, 128> outputNotes {};
     std::array<std::array<std::uint64_t, 128>, 16> outputNoteCounts {};

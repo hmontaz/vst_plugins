@@ -21,11 +21,44 @@ void configureIconButton(juce::DrawableButton& button, const void* data, std::si
 }
 }
 
+void MidiMapperEditor::ButtonLookAndFeel::drawDrawableButton(juce::Graphics& graphics, juce::DrawableButton& button,
+                                                              bool highlighted, bool down)
+{
+    juce::LookAndFeel_V4::drawDrawableButton(graphics, button, highlighted, down);
+    if (button.isEnabled() && highlighted)
+        graphics.fillAll(EditorColours::buttonHover);
+}
+
+void MidiMapperEditor::ButtonLookAndFeel::drawButtonBackground(juce::Graphics& graphics, juce::Button& button,
+                                                                const juce::Colour& colour, bool highlighted, bool down)
+{
+    juce::LookAndFeel_V4::drawButtonBackground(graphics, button,
+        button.isEnabled() && highlighted ? colour.overlaidWith(EditorColours::buttonHover) : colour,
+        highlighted, down);
+}
+
+void MidiMapperEditor::ButtonLookAndFeel::drawToggleButton(juce::Graphics& graphics, juce::ToggleButton& button,
+                                                            bool highlighted, bool down)
+{
+    if (button.isEnabled() && highlighted)
+        graphics.fillAll(EditorColours::buttonHover);
+    juce::LookAndFeel_V4::drawToggleButton(graphics, button, highlighted, down);
+}
+
+void MidiMapperEditor::configureButton(juce::Button& button)
+{
+    button.setLookAndFeel(&buttonLookAndFeel);
+    button.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
 MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    configureIconButton(latchButton, BinaryData::Latch_svg, BinaryData::Latch_svgSize);
+    configureButton(latchButton);
     addAndMakeVisible(latchButton);
-    latchButton.setTooltip("Hold the input until the same note is pressed again or another note is pressed");
+    latchButton.setTooltip(EditorMessages::latchTooltip);
+    latchButton.setClickingTogglesState(true);
     latchButton.setToggleState(processor.isLatchEnabled(), juce::dontSendNotification);
     latchButton.onClick = [this]
     {
@@ -33,8 +66,21 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
         refreshMappings();
         setInfoStatus(latchButton.getToggleState() ? EditorMessages::latchEnabled : EditorMessages::latchDisabled);
     };
+    configureIconButton(monitorButton, BinaryData::Monitor_svg, BinaryData::Monitor_svgSize);
+    configureButton(monitorButton);
+    addAndMakeVisible(monitorButton);
+    monitorButton.setTooltip(EditorMessages::monitorTooltip);
+    monitorButton.setClickingTogglesState(true);
+    monitorButton.setToggleState(processor.isMonitorEnabled(), juce::dontSendNotification);
+    monitorButton.onClick = [this]
+    {
+        processor.setMonitorEnabled(monitorButton.getToggleState());
+        refreshMappings();
+        setInfoStatus(monitorButton.getToggleState() ? EditorMessages::monitorEnabled : EditorMessages::monitorDisabled);
+    };
     configureIconButton(learnButton, BinaryData::Learn_svg, BinaryData::Learn_svgSize);
-    learnButton.setTooltip("Learn incoming notes");
+    configureButton(learnButton);
+    learnButton.setTooltip(EditorMessages::inputLearnTooltip);
     learnButton.setClickingTogglesState(true);
     learnButton.setToggleState(processor.isLearnEnabled(), juce::dontSendNotification);
     learnButton.onClick = [this]
@@ -49,7 +95,8 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     addAndMakeVisible(learnButton);
 
     configureIconButton(clearButton, BinaryData::Clear_svg, BinaryData::Clear_svgSize);
-    clearButton.setTooltip("Clear selected notes");
+    configureButton(clearButton);
+    clearButton.setTooltip(EditorMessages::inputClearTooltip);
     clearButton.onClick = [this]
     {
         processor.clearLearnedNotes();
@@ -76,7 +123,8 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     keyboard.setLowestVisibleKey(48);
 
     configureIconButton(outputLearnButton, BinaryData::Learn_svg, BinaryData::Learn_svgSize);
-    outputLearnButton.setTooltip("Learn output notes");
+    configureButton(outputLearnButton);
+    outputLearnButton.setTooltip(EditorMessages::outputLearnTooltip);
     outputLearnButton.setClickingTogglesState(true);
     outputLearnButton.onClick = [this]
     {
@@ -89,7 +137,8 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     };
     addAndMakeVisible(outputLearnButton);
     configureIconButton(outputClearButton, BinaryData::Clear_svg, BinaryData::Clear_svgSize);
-    outputClearButton.setTooltip("Clear output notes");
+    configureButton(outputClearButton);
+    outputClearButton.setTooltip(EditorMessages::outputClearTooltip);
     outputClearButton.onClick = [this]
     {
         processor.clearOutputNotes();
@@ -119,7 +168,10 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     mapList.setRowHeight(EditorSizes::mappingRowHeight);
     for (auto* button : { &addButton, &deleteButton, &upButton, &downButton,
                           &saveButton, &cancelButton })
+    {
+        configureButton(*button);
         addAndMakeVisible(button);
+    }
     addButton.onClick = [this] { startEditing(-1); };
     deleteButton.onClick = [this] { deleteSelected(); };
     upButton.onClick = [this] { moveSelected(-1); };
@@ -153,6 +205,7 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     titleEditor.setTextToShowWhenEmpty("Optional title", EditorColours::placeholderText);
     titleEditor.onTextChange = [this] { updateDraftRow(); };
     ignoreOctave.onClick = [this] { updateDraftRow(); };
+    configureButton(ignoreOctave);
     inputChannel.addItem("Any", 1);
     outputChannel.addItem("Same as input", 1);
     for (int channel = 1; channel <= 16; ++channel)
@@ -161,9 +214,10 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
         outputChannel.addItem(juce::String(channel), channel + 1);
     }
 
+    lastStateRestoreGeneration = processor.getStateRestoreGeneration();
     setResizable(true, true);
     setResizeLimits(EditorSizes::minWidth, EditorSizes::minHeight, EditorSizes::maxWidth, EditorSizes::maxHeight);
-    setSize(EditorSizes::initialWidth, EditorSizes::initialHeight);
+    restoreEditorSize();
     keyboard.addChangeListener(this);
     outputKeyboard.addChangeListener(this);
     refreshMappings();
@@ -188,6 +242,22 @@ MidiMapperEditor::~MidiMapperEditor()
         processor.clearOutputNotes();
         processor.setEditing(false);
     }
+}
+
+MidiMapperEditor::SelectionKeyboard::SelectionKeyboard(juce::MidiKeyboardState& state)
+    : MidiKeyboardComponent(state, juce::MidiKeyboardComponent::horizontalKeyboard)
+{
+    for (auto* child : getChildren())
+        if (auto* button = dynamic_cast<juce::Button*>(child))
+            button->setMouseCursor(juce::MouseCursor::PointingHandCursor);
+}
+
+void MidiMapperEditor::SelectionKeyboard::drawUpDownButton(juce::Graphics& graphics, int width, int height,
+                                                           bool mouseOver, bool buttonDown, bool movesOctavesUp)
+{
+    MidiKeyboardComponent::drawUpDownButton(graphics, width, height, mouseOver, buttonDown, movesOctavesUp);
+    if (mouseOver)
+        graphics.fillAll(EditorColours::buttonHover);
 }
 
 void MidiMapperEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
@@ -274,11 +344,19 @@ void MidiMapperEditor::paint(juce::Graphics &g)
                juce::Justification::centredRight);
     keyboard.drawPreviewMarkers(g);
     outputKeyboard.drawPreviewMarkers(g);
+    if (editing)
+    {
+        g.setColour(EditorColours::editModeBorder);
+        g.drawRect(getLocalBounds(), EditorSizes::editModeBorderThickness);
+    }
 }
 
 void MidiMapperEditor::resized()
 {
+    if (! restoringEditorSize)
+        processor.setEditorSize(getWidth(), getHeight());
     const int contentRight = getWidth() - EditorSizes::contentRightInset;
+    monitorButton.setBounds(EditorSizes::monitorButton.translated(contentRight, 0));
     latchButton.setBounds(EditorSizes::latchButton.translated(contentRight, 0));
     learnButton.setBounds(EditorSizes::inputLearnButton.translated(contentRight, 0));
     clearButton.setBounds(EditorSizes::inputClearButton.translated(contentRight, 0));
@@ -308,6 +386,17 @@ void MidiMapperEditor::resized()
     cancelButton.setBounds(EditorSizes::cancelButton.translated(listX, getHeight() - EditorSizes::mappingButtonsBottomInset));
 }
 
+void MidiMapperEditor::restoreEditorSize()
+{
+    const auto [width, height] = processor.getEditorSize();
+    restoringEditorSize = true;
+    setBoundsConstrained(getBounds().withSize(width > 0 ? width : EditorSizes::initialWidth,
+                                              height > 0 ? height : EditorSizes::initialHeight));
+    if (lastStateRestoreGeneration == processor.getStateRestoreGeneration())
+        processor.setEditorSize(getWidth(), getHeight());
+    restoringEditorSize = false;
+}
+
 int MidiMapperEditor::getNumRows()
 {
     return static_cast<int>(mappings.size()) + (editing && editingIndex < 0 ? 1 : 0);
@@ -326,9 +415,24 @@ void MidiMapperEditor::paintListBoxItem(int row, juce::Graphics& graphics, int w
                       juce::Justification::centredLeft, true);
 }
 
+MidiMapperEditor::MappingList::MappingList(MidiMapperEditor& editor)
+    : juce::ListBox("Mappings", &editor), owner(editor)
+{
+}
+
+bool MidiMapperEditor::MappingList::keyPressed(const juce::KeyPress& key)
+{
+    const auto previousRow = getSelectedRow();
+    const auto handled = juce::ListBox::keyPressed(key);
+    if (getSelectedRow() != previousRow)
+        owner.auditionSelection(getSelectedRow());
+    return handled;
+}
+
 MidiMapperEditor::MappingRow::MappingRow(MidiMapperEditor& editor) : owner(editor)
 {
     setInterceptsMouseClicks(false, true);
+    owner.configureButton(edit);
     addAndMakeVisible(edit);
     edit.onClick = [this]
     {
@@ -378,6 +482,18 @@ void MidiMapperEditor::selectedRowsChanged(int row)
     }
     updateControls();
     updateMappingPreview();
+}
+
+void MidiMapperEditor::listBoxItemClicked(int row, const juce::MouseEvent&)
+{
+    auditionSelection(row);
+}
+
+void MidiMapperEditor::auditionSelection(int row)
+{
+    if (! editing && processor.isMonitorEnabled() && row >= 0
+        && row < static_cast<int>(mappings.size()))
+        processor.requestMonitor(row, displayedRevision);
 }
 
 void MidiMapperEditor::listBoxItemDoubleClicked(int row, const juce::MouseEvent&)
@@ -436,6 +552,7 @@ void MidiMapperEditor::refreshMappings()
 {
     mappings = processor.getMappings(&displayedRevision);
     latchButton.setToggleState(processor.isLatchEnabled(), juce::dontSendNotification);
+    monitorButton.setToggleState(processor.isMonitorEnabled(), juce::dontSendNotification);
     mapList.updateContent();
     mapList.repaint();
     updateControls();
@@ -593,6 +710,7 @@ void MidiMapperEditor::updateControls()
     const int row = mapList.getSelectedRow();
     const bool validSelection = row >= 0 && row < static_cast<int>(mappings.size());
     latchButton.setEnabled(! editing);
+    monitorButton.setEnabled(! editing);
     addButton.setEnabled(! editing);
     deleteButton.setEnabled(! editing && validSelection);
     upButton.setEnabled(! editing && validSelection && row > 0);
@@ -622,6 +740,12 @@ void MidiMapperEditor::updateMappingPreview()
 
 void MidiMapperEditor::timerCallback()
 {
+    const auto restoreGeneration = processor.getStateRestoreGeneration();
+    if (restoreGeneration != lastStateRestoreGeneration)
+    {
+        lastStateRestoreGeneration = restoreGeneration;
+        restoreEditorSize();
+    }
     if (statusKind == StatusKind::info && juce::Time::getMillisecondCounter() - infoStatusStartedAt >= 3000)
         clearStatus();
     if (processor.getMappingsRevision() != displayedRevision)

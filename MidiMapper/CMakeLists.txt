@@ -9,7 +9,9 @@ add_subdirectory("${JUCE_PATH}" "${CMAKE_BINARY_DIR}/JUCE")
 
 juce_add_binary_data(MidiMapperAssets SOURCES
     Assets/Learn.svg
-    Assets/Clear.svg)
+    Assets/Clear.svg
+    Assets/Latch.svg
+    Assets/Monitor.svg)
 
 juce_add_plugin(MidiMapper
     COMPANY_NAME "Hossein Montazeri"
@@ -33,6 +35,7 @@ target_sources(MidiMapper PRIVATE
     Source/MappingState.cpp
     Source/MappingStore.cpp
     Source/MidiMappingEngine.cpp
+    Source/MonitorSettings.h
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
@@ -66,6 +69,7 @@ if(BUILD_TESTING)
         Source/MappingState.cpp
         Source/MappingStore.cpp
         Source/MidiMappingEngine.cpp
+        Source/MonitorSettings.h
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp)
     target_compile_features(MidiMapperTests PRIVATE cxx_std_17)

@@ -11,6 +11,7 @@ inline constexpr int maxWidth = 1470;
 inline constexpr int initialWidth = 1100;
 inline constexpr int initialHeight = 460;
 inline constexpr int maxHeight = initialHeight * 2;
+inline constexpr int editModeBorderThickness = 3;
 
 // Font heights and keyboard drawing dimensions.
 inline constexpr float headingFont = 22.0f;
@@ -31,7 +32,8 @@ inline constexpr int headingRightInset = 330;
 inline const juce::Rectangle<int> inputHeading { 20, 15, 0, 30 };
 inline const juce::Rectangle<int> inputSubtitle { 20, 45, 0, 22 };
 inline const juce::Rectangle<int> outputHeading { 20, 165, 0, 30 };
-inline const juce::Rectangle<int> latchButton { -170, 20, 75, 30 };
+inline const juce::Rectangle<int> latchButton { -184, 15, 40, 40 };
+inline const juce::Rectangle<int> monitorButton { -184, 165, 40, 40 };
 inline const juce::Rectangle<int> inputLearnButton { -88, 15, 40, 40 };
 inline const juce::Rectangle<int> inputClearButton { -40, 15, 40, 40 };
 inline const juce::Rectangle<int> outputLearnButton { -88, 165, 40, 40 };
