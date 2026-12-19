@@ -12,6 +12,7 @@ public:
     void prepare();
     void reset() noexcept;
     std::optional<int> process(juce::MidiBuffer& midi, const RoutingState& routing);
+    int getLatchedInput() const noexcept { return latchedChannel == 0 ? -1 : (latchedChannel - 1) * 128 + latchedNote; }
 
 private:
     struct ActiveInput
@@ -29,5 +30,7 @@ private:
     std::array<std::array<unsigned int, 128>, 16> passthroughInputs {};
     std::array<std::array<unsigned int, 128>, 16> outputReferences {};
     std::uint64_t appliedPanicGeneration = 0;
+    int latchedChannel = 0;
+    int latchedNote = -1;
     juce::MidiBuffer outputBuffer;
 };

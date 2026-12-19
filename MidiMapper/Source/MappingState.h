@@ -19,6 +19,6 @@ struct NoteMapping
 
 namespace MappingState
 {
-juce::MemoryBlock serialize(const std::vector<NoteMapping>& mappings);
-juce::Result deserialize(const void* data, int size, std::vector<NoteMapping>& mappings);
+juce::MemoryBlock serialize(const std::vector<NoteMapping>& mappings, bool latchEnabled);
+juce::Result deserialize(const void* data, int size, std::vector<NoteMapping>& mappings, bool& latchEnabled);
 }

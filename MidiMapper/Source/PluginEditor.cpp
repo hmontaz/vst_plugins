@@ -1,4 +1,8 @@
 #include "PluginEditor.h"
+#include "ChordNamer.h"
+#include "EditorColours.h"
+#include "EditorMessages.h"
+#include "EditorSizes.h"
 #include <BinaryData.h>
 
 namespace
@@ -11,15 +15,24 @@ void configureIconButton(juce::DrawableButton& button, const void* data, std::si
     else
         juce::Logger::writeToLog("Failed to load icon for " + button.getButtonText());
 
-    button.setColour(juce::DrawableButton::backgroundColourId, juce::Colour(0xff343b48));
-    button.setColour(juce::DrawableButton::backgroundOnColourId, juce::Colour(0xff246a94));
-    button.setEdgeIndent(8);
+    button.setColour(juce::DrawableButton::backgroundColourId, EditorColours::controlBackground);
+    button.setColour(juce::DrawableButton::backgroundOnColourId, EditorColours::selection);
+    button.setEdgeIndent(EditorSizes::iconEdgeIndent);
 }
 }
 
 MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    addAndMakeVisible(latchButton);
+    latchButton.setTooltip("Hold the input until the same note is pressed again or another note is pressed");
+    latchButton.setToggleState(processor.isLatchEnabled(), juce::dontSendNotification);
+    latchButton.onClick = [this]
+    {
+        processor.setLatchEnabled(latchButton.getToggleState());
+        refreshMappings();
+        setInfoStatus(latchButton.getToggleState() ? EditorMessages::latchEnabled : EditorMessages::latchDisabled);
+    };
     configureIconButton(learnButton, BinaryData::Learn_svg, BinaryData::Learn_svgSize);
     learnButton.setTooltip("Learn incoming notes");
     learnButton.setClickingTogglesState(true);
@@ -41,11 +54,14 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     {
         processor.clearLearnedNotes();
         timerCallback();
+        setInfoStatus(EditorMessages::inputCleared);
     };
     addAndMakeVisible(clearButton);
 
     addAndMakeVisible(keyboard);
     keyboard.setName("Input keyboard");
+    keyboard.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, EditorColours::inputKeyDown);
+    keyboard.setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, EditorColours::inputKeyHover);
     keyboard.onNoteClicked = [this](int note)
     {
         if (editing)
@@ -56,7 +72,7 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     };
     keyboard.setWantsKeyboardFocus(false);
     keyboard.setAvailableRange(0, 127);
-    keyboard.setKeyWidth(15.0f);
+    keyboard.setKeyWidth(EditorSizes::keyWidth);
     keyboard.setLowestVisibleKey(48);
 
     configureIconButton(outputLearnButton, BinaryData::Learn_svg, BinaryData::Learn_svgSize);
@@ -78,6 +94,7 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     {
         processor.clearOutputNotes();
         timerCallback();
+        setInfoStatus(EditorMessages::outputCleared);
     };
     addAndMakeVisible(outputClearButton);
     outputKeyboard.onNoteClicked = [this](int note)
@@ -90,14 +107,16 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     };
     outputKeyboard.setWantsKeyboardFocus(false);
     outputKeyboard.setName("Output keyboard");
+    outputKeyboard.setColour(juce::MidiKeyboardComponent::keyDownOverlayColourId, EditorColours::outputKeyDown);
+    outputKeyboard.setColour(juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, EditorColours::outputKeyHover);
     outputKeyboard.setAvailableRange(0, 127);
-    outputKeyboard.setKeyWidth(15.0f);
+    outputKeyboard.setKeyWidth(EditorSizes::keyWidth);
     outputKeyboard.setLowestVisibleKey(48);
     addAndMakeVisible(outputKeyboard);
 
     addAndMakeVisible(mapList);
-    mapList.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff343b48));
-    mapList.setRowHeight(28);
+    mapList.setColour(juce::ListBox::backgroundColourId, EditorColours::controlBackground);
+    mapList.setRowHeight(EditorSizes::mappingRowHeight);
     for (auto* button : { &addButton, &deleteButton, &upButton, &downButton,
                           &saveButton, &cancelButton })
         addAndMakeVisible(button);
@@ -105,20 +124,35 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     deleteButton.onClick = [this] { deleteSelected(); };
     upButton.onClick = [this] { moveSelected(-1); };
     downButton.onClick = [this] { moveSelected(1); };
-    saveButton.onClick = [this] { finishEditing(true); };
-    cancelButton.onClick = [this] { finishEditing(false); };
+    saveButton.onClick = [this]
+    {
+        if (finishEditing(true))
+            setInfoStatus(EditorMessages::mappingSaved);
+    };
+    cancelButton.onClick = [this]
+    {
+        if (editing)
+        {
+            finishEditing(false);
+            setInfoStatus(EditorMessages::editCancelled);
+        }
+    };
     for (auto* component : std::initializer_list<juce::Component*> {
              &titleLabel, &titleEditor, &inputChannelLabel, &inputChannel, &ignoreOctave,
              &outputChannelLabel, &outputChannel })
         addAndMakeVisible(component);
     addAndMakeVisible(statusLabel);
     for (auto* label : { &titleLabel, &inputChannelLabel, &outputChannelLabel })
-        label->setColour(juce::Label::textColourId, juce::Colours::white);
+        label->setColour(juce::Label::textColourId, EditorColours::text);
     titleEditor.setName("Title");
     inputChannel.setName("Input channel");
     outputChannel.setName("Output channel");
-    statusLabel.setColour(juce::Label::textColourId, juce::Colours::orange);
-    titleEditor.setTextToShowWhenEmpty("Optional title", juce::Colours::grey);
+    statusLabel.setName("Status");
+    statusLabel.setFont(statusLabel.getFont().withHeight(EditorSizes::statusFont));
+    statusLabel.setColour(juce::Label::textColourId, EditorColours::statusText);
+    titleEditor.setTextToShowWhenEmpty("Optional title", EditorColours::placeholderText);
+    titleEditor.onTextChange = [this] { updateDraftRow(); };
+    ignoreOctave.onClick = [this] { updateDraftRow(); };
     inputChannel.addItem("Any", 1);
     outputChannel.addItem("Same as input", 1);
     for (int channel = 1; channel <= 16; ++channel)
@@ -128,8 +162,10 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     }
 
     setResizable(true, true);
-    setResizeLimits(820, 420, 1470, 420);
-    setSize(1100, 460);
+    setResizeLimits(EditorSizes::minWidth, EditorSizes::minHeight, EditorSizes::maxWidth, EditorSizes::maxHeight);
+    setSize(EditorSizes::initialWidth, EditorSizes::initialHeight);
+    keyboard.addChangeListener(this);
+    outputKeyboard.addChangeListener(this);
     refreshMappings();
     if (! mappings.empty())
         mapList.selectRow(0);
@@ -142,6 +178,8 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
 
 MidiMapperEditor::~MidiMapperEditor()
 {
+    keyboard.removeChangeListener(this);
+    outputKeyboard.removeChangeListener(this);
     processor.setLearnEnabled(false);
     processor.setOutputLearnEnabled(false);
     if (editing)
@@ -149,6 +187,46 @@ MidiMapperEditor::~MidiMapperEditor()
         processor.clearLearnedNotes();
         processor.clearOutputNotes();
         processor.setEditing(false);
+    }
+}
+
+void MidiMapperEditor::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source == &keyboard)
+        outputKeyboard.setLowestVisibleKey(keyboard.getLowestVisibleKey());
+    else if (source == &outputKeyboard)
+        keyboard.setLowestVisibleKey(outputKeyboard.getLowestVisibleKey());
+    repaint();
+}
+
+void MidiMapperEditor::SelectionKeyboard::setPreviewNotes(const std::array<bool, 128>& notes, juce::Colour colour)
+{
+    if (previewNotes != notes || previewColour != colour)
+    {
+        previewNotes = notes;
+        previewColour = colour;
+    }
+}
+
+void MidiMapperEditor::SelectionKeyboard::drawPreviewMarkers(juce::Graphics& graphics) const
+{
+    constexpr auto diameter = EditorSizes::previewDiameter;
+    graphics.setColour(previewColour);
+    for (int note = getRangeStart(); note <= getRangeEnd(); ++note)
+    {
+        if (! previewNotes[static_cast<std::size_t>(note)])
+            continue;
+        const auto x = getRectangleForKey(note).getCentreX();
+        if (x < diameter * 0.5f || x > static_cast<float>(getWidth()) - diameter * 0.5f)
+            continue;
+        bool covered = false;
+        for (auto* child : getChildren())
+            if (child->isVisible() && x >= static_cast<float>(child->getX())
+                && x < static_cast<float>(child->getRight()))
+                covered = true;
+        if (! covered)
+            graphics.fillEllipse(static_cast<float>(getX()) + x - diameter * 0.5f,
+                                 static_cast<float>(getY()) - EditorSizes::previewTopOffset, diameter, diameter);
     }
 }
 
@@ -166,79 +244,86 @@ bool MidiMapperEditor::SelectionKeyboard::mouseDraggedToKey(int, const juce::Mou
 
 void MidiMapperEditor::paint(juce::Graphics &g)
 {
-    g.fillAll(juce::Colour(0xff20242c));
-    g.setColour(juce::Colours::white);
-    g.setFont(22.0f);
-    const auto contentWidth = getWidth() - 330;
-    g.drawText("MIDI Input", 20, 15, contentWidth - 20, 30, juce::Justification::centredLeft);
-    g.setColour(juce::Colour(0xffb6c1ce));
-    g.setFont(14.0f);
-    g.drawText("Incoming notes (all MIDI channels)", 20, 45, contentWidth - 20, 22,
+    g.fillAll(EditorColours::background);
+    g.setColour(EditorColours::text);
+    g.setFont(EditorSizes::headingFont);
+    const auto contentWidth = getWidth() - EditorSizes::headingRightInset;
+    g.drawText("MIDI Input",
+               EditorSizes::inputHeading.withWidth(contentWidth - EditorSizes::inputHeading.getX()),
                juce::Justification::centredLeft);
-    g.setColour(juce::Colours::white);
-    g.setFont(22.0f);
-    g.drawText("Output chord", 20, 165, contentWidth - 20, 30, juce::Justification::centredLeft);
-    g.setFont(18.0f);
-    g.drawText("Mappings", getWidth() - 290, 15, 270, 25, juce::Justification::centredLeft);
-    g.setColour(juce::Colour(0xffb6c1ce));
-    g.setFont(10.0f);
-    g.drawText("v" MIDI_MAPPER_VERSION_STRING, getWidth() - 92, getHeight() - 19, 70, 14,
+    g.setColour(EditorColours::secondaryText);
+    g.setFont(EditorSizes::subtitleFont);
+    g.drawText("Incoming notes (all MIDI channels)",
+               EditorSizes::inputSubtitle.withWidth(contentWidth - EditorSizes::inputSubtitle.getX()),
+               juce::Justification::centredLeft);
+    g.setColour(EditorColours::text);
+    g.setFont(EditorSizes::headingFont);
+    g.drawText("Output chord",
+               EditorSizes::outputHeading.withWidth(contentWidth - EditorSizes::outputHeading.getX()),
+               juce::Justification::centredLeft);
+    g.setFont(EditorSizes::mappingHeadingFont);
+    g.drawText("Mappings", EditorSizes::mappingHeading.translated(getWidth() - EditorSizes::mappingPanelRightInset, 0),
+               juce::Justification::centredLeft);
+    g.setColour(EditorColours::statusBackground);
+    g.fillRect(0, getHeight() - EditorSizes::statusHeight, getWidth(), EditorSizes::statusHeight);
+    g.setColour(EditorColours::secondaryText);
+    g.setFont(EditorSizes::versionFont);
+    g.drawText("v" MIDI_MAPPER_VERSION_STRING,
+               EditorSizes::versionLabel.translated(getWidth() - EditorSizes::versionRightInset,
+                                                    getHeight() - EditorSizes::versionBottomInset),
                juce::Justification::centredRight);
+    keyboard.drawPreviewMarkers(g);
+    outputKeyboard.drawPreviewMarkers(g);
 }
 
 void MidiMapperEditor::resized()
 {
-    const int contentRight = getWidth() - 320;
-    learnButton.setBounds(contentRight - 88, 15, 40, 40);
-    clearButton.setBounds(contentRight - 40, 15, 40, 40);
-    keyboard.setBounds(20, 80, contentRight - 20, 80);
-    outputLearnButton.setBounds(contentRight - 88, 165, 40, 40);
-    outputClearButton.setBounds(contentRight - 40, 165, 40, 40);
-    outputKeyboard.setBounds(20, 215, contentRight - 20, 80);
+    const int contentRight = getWidth() - EditorSizes::contentRightInset;
+    latchButton.setBounds(EditorSizes::latchButton.translated(contentRight, 0));
+    learnButton.setBounds(EditorSizes::inputLearnButton.translated(contentRight, 0));
+    clearButton.setBounds(EditorSizes::inputClearButton.translated(contentRight, 0));
+    keyboard.setBounds(EditorSizes::inputKeyboard.withWidth(contentRight - EditorSizes::inputKeyboard.getX()));
+    outputLearnButton.setBounds(EditorSizes::outputLearnButton.translated(contentRight, 0));
+    outputClearButton.setBounds(EditorSizes::outputClearButton.translated(contentRight, 0));
+    outputKeyboard.setBounds(EditorSizes::outputKeyboard.withWidth(contentRight - EditorSizes::outputKeyboard.getX()));
 
-    titleLabel.setBounds(20, 300, 120, 24);
-    titleEditor.setBounds(140, 300, 230, 24);
-    inputChannelLabel.setBounds(20, 328, 120, 24);
-    inputChannel.setBounds(140, 328, 150, 24);
-    ignoreOctave.setBounds(300, 328, 150, 24);
-    outputChannelLabel.setBounds(20, 356, 120, 24);
-    outputChannel.setBounds(140, 356, 150, 24);
-    statusLabel.setBounds(20, 388, contentRight - 20, 28);
+    titleLabel.setBounds(EditorSizes::titleLabel);
+    titleEditor.setBounds(EditorSizes::titleEditor);
+    inputChannelLabel.setBounds(EditorSizes::inputChannelLabel);
+    inputChannel.setBounds(EditorSizes::inputChannel);
+    ignoreOctave.setBounds(EditorSizes::ignoreOctave);
+    outputChannelLabel.setBounds(EditorSizes::outputChannelLabel);
+    outputChannel.setBounds(EditorSizes::outputChannel);
+    statusLabel.setBounds(EditorSizes::statusLeftInset, getHeight() - EditorSizes::statusHeight,
+                          getWidth() - EditorSizes::statusWidthInset, EditorSizes::statusHeight);
 
-    const int listX = getWidth() - 290;
-    addButton.setBounds(listX, 45, 55, 26);
-    deleteButton.setBounds(listX + 59, 45, 65, 26);
-    upButton.setBounds(listX + 128, 45, 65, 26);
-    downButton.setBounds(listX + 197, 45, 73, 26);
-    mapList.setBounds(listX, 78, 270, getHeight() - 136);
-    saveButton.setBounds(listX, getHeight() - 50, 80, 28);
-    cancelButton.setBounds(listX + 90, getHeight() - 50, 80, 28);
+    const int listX = getWidth() - EditorSizes::mappingPanelRightInset;
+    addButton.setBounds(EditorSizes::addButton.translated(listX, 0));
+    deleteButton.setBounds(EditorSizes::deleteButton.translated(listX, 0));
+    upButton.setBounds(EditorSizes::upButton.translated(listX, 0));
+    downButton.setBounds(EditorSizes::downButton.translated(listX, 0));
+    mapList.setBounds(EditorSizes::mappingList.withHeight(getHeight() - EditorSizes::mappingListHeightInset)
+                                                 .translated(listX, 0));
+    saveButton.setBounds(EditorSizes::saveButton.translated(listX, getHeight() - EditorSizes::mappingButtonsBottomInset));
+    cancelButton.setBounds(EditorSizes::cancelButton.translated(listX, getHeight() - EditorSizes::mappingButtonsBottomInset));
 }
 
 int MidiMapperEditor::getNumRows()
 {
-    return static_cast<int>(mappings.size());
+    return static_cast<int>(mappings.size()) + (editing && editingIndex < 0 ? 1 : 0);
 }
 
 void MidiMapperEditor::paintListBoxItem(int row, juce::Graphics& graphics, int width, int height, bool selected)
 {
-    if (row < 0 || row >= static_cast<int>(mappings.size()))
+    if (row < 0 || row >= getNumRows())
         return;
     if (selected)
-        graphics.fillAll(juce::Colour(0xff246a94));
-    const auto& mapping = mappings[static_cast<std::size_t>(row)];
-    auto label = mapping.title.trim();
-    if (label.isEmpty())
-    {
-        const auto first = std::find(mapping.inputNotes.begin(), mapping.inputNotes.end(), true);
-        label = first == mapping.inputNotes.end()
-            ? "(No input)"
-            : juce::MidiMessage::getMidiNoteName(static_cast<int>(first - mapping.inputNotes.begin()), true, true, 4);
-    }
-    const auto channel = mapping.inputChannel == 0 ? juce::String("Any") : juce::String(mapping.inputChannel);
-    graphics.setColour(juce::Colours::white);
-    graphics.setFont(14.0f);
-    graphics.drawText(channel + "  " + label, 8, 0, width - 70, height, juce::Justification::centredLeft, true);
+        graphics.fillAll(EditorColours::selection);
+    graphics.setColour(EditorColours::text);
+    graphics.setFont(EditorSizes::mappingRowFont);
+    graphics.drawText(getRowLabel(row), EditorSizes::mappingTextLeftInset, 0,
+                      width - EditorSizes::mappingTextRightInset, height,
+                      juce::Justification::centredLeft, true);
 }
 
 MidiMapperEditor::MappingRow::MappingRow(MidiMapperEditor& editor) : owner(editor)
@@ -256,7 +341,8 @@ void MidiMapperEditor::MappingRow::setRow(int newRow, bool isSelected)
 {
     row = newRow;
     selected = isSelected;
-    edit.setVisible(isSelected);
+    setName(owner.getRowLabel(row));
+    edit.setVisible(isSelected && ! owner.editing);
     repaint();
 }
 
@@ -267,7 +353,8 @@ void MidiMapperEditor::MappingRow::paint(juce::Graphics& graphics)
 
 void MidiMapperEditor::MappingRow::resized()
 {
-    edit.setBounds(getWidth() - 55, 2, 52, getHeight() - 4);
+    edit.setBounds(getWidth() - EditorSizes::rowEditRightInset, EditorSizes::rowEditVerticalInset,
+                   EditorSizes::rowEditWidth, getHeight() - 2 * EditorSizes::rowEditVerticalInset);
 }
 
 juce::Component* MidiMapperEditor::refreshComponentForRow(int row, bool selected, juce::Component* existing)
@@ -282,23 +369,77 @@ juce::Component* MidiMapperEditor::refreshComponentForRow(int row, bool selected
     return component;
 }
 
-void MidiMapperEditor::selectedRowsChanged(int)
+void MidiMapperEditor::selectedRowsChanged(int row)
 {
+    if (editing && row != getDraftRow())
+    {
+        mapList.selectRow(getDraftRow(), true);
+        return;
+    }
     updateControls();
+    updateMappingPreview();
 }
 
 void MidiMapperEditor::listBoxItemDoubleClicked(int row, const juce::MouseEvent&)
 {
+    if (row < 0 || row >= static_cast<int>(mappings.size()) || (editing && row == editingIndex))
+        return;
+    const bool savedDraft = editing;
+    if (editing && ! finishEditing(true))
+        return;
+    mapList.selectRow(row);
+    startEditing(row);
+    if (savedDraft && editing)
+        setInfoStatus(EditorMessages::mappingSaved);
+}
+
+int MidiMapperEditor::getDraftRow() const
+{
+    return editingIndex < 0 ? static_cast<int>(mappings.size()) : editingIndex;
+}
+
+juce::String MidiMapperEditor::getRowLabel(int row) const
+{
+    if (editing && row == getDraftRow())
+        return draftLabel;
+    if (row >= 0 && row < static_cast<int>(mappings.size()))
+        return ChordNamer::mappingLabel(mappings[static_cast<std::size_t>(row)]);
+    return {};
+}
+
+NoteMapping MidiMapperEditor::getDraft() const
+{
+    NoteMapping draft;
+    draft.title = titleEditor.getText().trim();
+    draft.inputChannel = inputChannel.getSelectedId() - 1;
+    draft.ignoreInputOctave = ignoreOctave.getToggleState();
+    draft.outputChannel = outputChannel.getSelectedId() - 1;
+    draft.inputNotes = processor.getSelectedNotes(false);
+    draft.outputNotes = processor.getSelectedNotes(true);
+    return draft;
+}
+
+void MidiMapperEditor::updateDraftRow()
+{
     if (! editing)
-        startEditing(row);
+        return;
+    const auto label = ChordNamer::mappingLabel(getDraft());
+    if (label == draftLabel)
+        return;
+    draftLabel = label;
+    if (auto* component = dynamic_cast<MappingRow*>(mapList.getComponentForRowNumber(getDraftRow())))
+        component->setRow(getDraftRow(), mapList.isRowSelected(getDraftRow()));
+    mapList.repaintRow(getDraftRow());
 }
 
 void MidiMapperEditor::refreshMappings()
 {
     mappings = processor.getMappings(&displayedRevision);
+    latchButton.setToggleState(processor.isLatchEnabled(), juce::dontSendNotification);
     mapList.updateContent();
     mapList.repaint();
     updateControls();
+    updateMappingPreview();
     updateOutputKeyboard();
 }
 
@@ -309,7 +450,7 @@ void MidiMapperEditor::startEditing(int index)
     if (! processor.beginEditing(displayedRevision, editingRevision))
     {
         refreshMappings();
-        statusLabel.setText("Mappings changed; select a row again.", juce::dontSendNotification);
+        setErrorStatus(EditorMessages::mappingsChanged);
         return;
     }
     NoteMapping draft;
@@ -332,34 +473,32 @@ void MidiMapperEditor::startEditing(int index)
     inputChannel.setSelectedId(draft.inputChannel + 1, juce::dontSendNotification);
     ignoreOctave.setToggleState(draft.ignoreInputOctave, juce::dontSendNotification);
     outputChannel.setSelectedId(draft.outputChannel + 1, juce::dontSendNotification);
-    statusLabel.setText({}, juce::dontSendNotification);
+    clearStatus();
     editingIndex = index;
     editing = true;
     displayedRevision = editingRevision;
+    draftLabel = ChordNamer::mappingLabel(getDraft());
+    mapList.updateContent();
+    mapList.selectRow(getDraftRow());
     updateControls();
+    updateMappingPreview();
     timerCallback();
     repaint();
 }
 
-void MidiMapperEditor::finishEditing(bool save)
+bool MidiMapperEditor::finishEditing(bool save)
 {
     if (! editing)
-        return;
+        return false;
     int savedRow = -1;
     if (save && processor.getMappingsRevision() != editingRevision)
     {
-        statusLabel.setText("Mappings changed; draft discarded.", juce::dontSendNotification);
+        setErrorStatus(EditorMessages::draftDiscarded);
         save = false;
     }
     if (save)
     {
-        NoteMapping draft;
-        draft.title = titleEditor.getText().trim();
-        draft.inputChannel = inputChannel.getSelectedId() - 1;
-        draft.ignoreInputOctave = ignoreOctave.getToggleState();
-        draft.outputChannel = outputChannel.getSelectedId() - 1;
-        draft.inputNotes = processor.getSelectedNotes(false);
-        draft.outputNotes = processor.getSelectedNotes(true);
+        auto draft = getDraft();
         auto updated = mappings;
         if (editingIndex < 0)
             updated.push_back(std::move(draft));
@@ -367,7 +506,7 @@ void MidiMapperEditor::finishEditing(bool save)
             updated[static_cast<std::size_t>(editingIndex)] = std::move(draft);
         else
         {
-            statusLabel.setText("Mapping no longer exists; draft discarded.", juce::dontSendNotification);
+            setErrorStatus(EditorMessages::mappingMissing);
             save = false;
         }
         if (save)
@@ -376,7 +515,7 @@ void MidiMapperEditor::finishEditing(bool save)
             if (processor.setMappingsIfRevision(std::move(updated), editingRevision))
                 savedRow = row;
             else
-                statusLabel.setText("Mappings changed; draft discarded.", juce::dontSendNotification);
+                setErrorStatus(EditorMessages::draftDiscarded);
         }
     }
     processor.setLearnEnabled(false);
@@ -390,6 +529,30 @@ void MidiMapperEditor::finishEditing(bool save)
         mapList.selectRow(savedRow);
     timerCallback();
     repaint();
+    return savedRow >= 0;
+}
+
+void MidiMapperEditor::setInfoStatus(const juce::String& message)
+{
+    if (statusKind == StatusKind::error)
+        return;
+    statusKind = StatusKind::info;
+    statusLabel.setColour(juce::Label::textColourId, EditorColours::statusText);
+    statusLabel.setText(message, juce::dontSendNotification);
+    infoStatusStartedAt = juce::Time::getMillisecondCounter();
+}
+
+void MidiMapperEditor::setErrorStatus(const juce::String& message)
+{
+    statusKind = StatusKind::error;
+    statusLabel.setColour(juce::Label::textColourId, EditorColours::statusErrorText);
+    statusLabel.setText(message, juce::dontSendNotification);
+}
+
+void MidiMapperEditor::clearStatus()
+{
+    statusKind = StatusKind::none;
+    statusLabel.setText({}, juce::dontSendNotification);
 }
 
 void MidiMapperEditor::deleteSelected()
@@ -400,7 +563,9 @@ void MidiMapperEditor::deleteSelected()
     auto updated = mappings;
     updated.erase(updated.begin() + row);
     if (! processor.setMappingsIfRevision(std::move(updated), displayedRevision))
-        statusLabel.setText("Mappings changed; select a row again.", juce::dontSendNotification);
+        setErrorStatus(EditorMessages::mappingsChanged);
+    else
+        setInfoStatus(EditorMessages::mappingDeleted);
     refreshMappings();
 }
 
@@ -414,23 +579,24 @@ void MidiMapperEditor::moveSelected(int direction)
     std::swap(updated[static_cast<std::size_t>(row)], updated[static_cast<std::size_t>(destination)]);
     if (! processor.setMappingsIfRevision(std::move(updated), displayedRevision))
     {
-        statusLabel.setText("Mappings changed; select a row again.", juce::dontSendNotification);
+        setErrorStatus(EditorMessages::mappingsChanged);
         refreshMappings();
         return;
     }
     refreshMappings();
     mapList.selectRow(destination);
+    setInfoStatus(direction < 0 ? EditorMessages::mappingMovedUp : EditorMessages::mappingMovedDown);
 }
 
 void MidiMapperEditor::updateControls()
 {
     const int row = mapList.getSelectedRow();
     const bool validSelection = row >= 0 && row < static_cast<int>(mappings.size());
+    latchButton.setEnabled(! editing);
     addButton.setEnabled(! editing);
     deleteButton.setEnabled(! editing && validSelection);
     upButton.setEnabled(! editing && validSelection && row > 0);
     downButton.setEnabled(! editing && validSelection && row + 1 < static_cast<int>(mappings.size()));
-    mapList.setEnabled(! editing);
     for (auto* component : std::initializer_list<juce::Component*> {
              &learnButton, &clearButton, &outputLearnButton, &outputClearButton,
              &titleLabel, &titleEditor, &inputChannelLabel, &inputChannel, &ignoreOctave, &outputChannelLabel,
@@ -438,18 +604,37 @@ void MidiMapperEditor::updateControls()
         component->setVisible(editing);
 }
 
+void MidiMapperEditor::updateMappingPreview()
+{
+    std::array<bool, 128> inputNotes {}, outputNotes {};
+    const int row = mapList.getSelectedRow();
+    if (! editing && row >= 0 && row < static_cast<int>(mappings.size()))
+    {
+        const auto& mapping = mappings[static_cast<std::size_t>(row)];
+        for (int note = 0; note < 128; ++note)
+            inputNotes[static_cast<std::size_t>(note)] = mapping.matchesInputNote(note);
+        outputNotes = mapping.outputNotes;
+    }
+    keyboard.setPreviewNotes(inputNotes, EditorColours::inputKeyPreview);
+    outputKeyboard.setPreviewNotes(outputNotes, EditorColours::outputKeyPreview);
+    repaint();
+}
+
 void MidiMapperEditor::timerCallback()
 {
+    if (statusKind == StatusKind::info && juce::Time::getMillisecondCounter() - infoStatusStartedAt >= 3000)
+        clearStatus();
     if (processor.getMappingsRevision() != displayedRevision)
     {
         if (editing && processor.getMappingsRevision() != editingRevision)
         {
             finishEditing(false);
-            statusLabel.setText("Mappings changed; draft discarded.", juce::dontSendNotification);
+            setErrorStatus(EditorMessages::draftDiscarded);
         }
         else
             refreshMappings();
     }
+    updateDraftRow();
     std::uint64_t matchSequence = 0, matchRevision = 0;
     int matchRow = -1;
     if (processor.getLastMappingMatch(matchSequence, matchRevision, matchRow)
