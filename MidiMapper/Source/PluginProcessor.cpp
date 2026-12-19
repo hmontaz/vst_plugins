@@ -17,7 +17,8 @@ void MidiMapperProcessor::releaseResources()
 
 void MidiMapperProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
-    destination = MappingState::serialize(mappingStore.copyMappings());
+    const auto state = mappingStore.copyState();
+    destination = MappingState::serialize(state.mappings, state.latchEnabled);
 }
 
 void MidiMapperProcessor::setStateInformation(const void* data, int size)
@@ -25,13 +26,24 @@ void MidiMapperProcessor::setStateInformation(const void* data, int size)
     if (size == 0)
         return;
     std::vector<NoteMapping> restored;
-    const auto result = MappingState::deserialize(data, size, restored);
+    bool restoredLatch = false;
+    const auto result = MappingState::deserialize(data, size, restored, restoredLatch);
     if (result.failed())
     {
-        juce::Logger::writeToLog("Cannot restore MIDI mappings: " + result.getErrorMessage());
+        juce::Logger::writeToLog("Cannot restore MIDI Mapper state: " + result.getErrorMessage());
         return;
     }
-    mappingStore.replaceMappings(std::move(restored));
+    mappingStore.replaceState(std::move(restored), restoredLatch);
+}
+
+void MidiMapperProcessor::setLatchEnabled(bool enabled)
+{
+    mappingStore.setLatchEnabled(enabled);
+}
+
+bool MidiMapperProcessor::isLatchEnabled() const
+{
+    return mappingStore.copyState().latchEnabled;
 }
 
 std::vector<NoteMapping> MidiMapperProcessor::getMappings(std::uint64_t* revision) const
@@ -81,6 +93,7 @@ bool MidiMapperProcessor::getLastMappingMatch(std::uint64_t& sequence, std::uint
 
 void MidiMapperProcessor::clearNotes() noexcept
 {
+    latchedInput.store(-1, std::memory_order_relaxed);
     for (auto& note : notes)
         note.store(0, std::memory_order_relaxed);
     for (auto& note : outputNotes)
@@ -96,8 +109,11 @@ std::uint16_t MidiMapperProcessor::getNoteChannels(int note) const noexcept
 
 std::uint16_t MidiMapperProcessor::getDisplayedNoteChannels(int note) const noexcept
 {
-    return getNoteChannels(note)
-        | learnedNotes[static_cast<std::size_t>(note)].load(std::memory_order_relaxed);
+    const auto latched = latchedInput.load(std::memory_order_relaxed);
+    const auto latchMask = latched >= 0 && latched % 128 == note
+        ? static_cast<std::uint16_t>(1u << (latched / 128)) : 0;
+    return static_cast<std::uint16_t>(getNoteChannels(note)
+        | learnedNotes[static_cast<std::size_t>(note)].load(std::memory_order_relaxed) | latchMask);
 }
 
 std::uint16_t MidiMapperProcessor::getOutputNoteChannels(int note) const noexcept
@@ -270,6 +286,7 @@ void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>&, juce::MidiBuff
     }
     const auto& routing = mappingStore.acquire();
     const auto matchedRow = mappingEngine.process(midi, routing);
+    latchedInput.store(mappingEngine.getLatchedInput(), std::memory_order_relaxed);
     if (matchedRow.has_value())
     {
         ++matchSequence;

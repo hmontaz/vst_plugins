@@ -20,6 +20,8 @@ void MidiMappingEngine::reset() noexcept
         channel.fill(0);
     for (auto& channel : passthroughInputs)
         channel.fill(0);
+    latchedChannel = 0;
+    latchedNote = -1;
 }
 
 void MidiMappingEngine::panic(int samplePosition)
@@ -90,12 +92,26 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
         {
             matchedIndex = -1;
             const auto note = message.getNoteNumber();
+            if (routing.latchEnabled && latchedChannel != 0)
+            {
+                const bool sameInput = latchedChannel == channel && latchedNote == note;
+                releaseInput(latchedChannel, latchedNote, metadata.samplePosition);
+                latchedChannel = 0;
+                latchedNote = -1;
+                if (sameInput)
+                    continue;
+            }
             auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
             if (passed != 0)
             {
                 ++passed;
                 outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
                 continue;
+            }
+            if (routing.latchEnabled)
+            {
+                latchedChannel = channel;
+                latchedNote = note;
             }
             auto& input = activeInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
             if (input.outputChannel != 0)
@@ -135,13 +151,18 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
                 --passed;
                 outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
             }
-            else
+            else if (! routing.latchEnabled)
                 releaseInput(channel, note, metadata.samplePosition);
         }
         else
         {
             if (message.isAllNotesOff() || message.isAllSoundOff())
             {
+                if (latchedChannel == channel)
+                {
+                    latchedChannel = 0;
+                    latchedNote = -1;
+                }
                 for (int note = 0; note < 128; ++note)
                 {
                     auto& input = activeInputs[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];

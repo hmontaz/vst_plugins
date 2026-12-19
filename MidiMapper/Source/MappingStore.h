@@ -9,6 +9,7 @@ struct RoutingState
 {
     std::vector<NoteMapping> mappings;
     bool editing = false;
+    bool latchEnabled = false;
     std::uint64_t panicGeneration = 0;
     std::uint64_t revision = 0;
 };
@@ -18,7 +19,10 @@ class MappingStore
 public:
     MappingStore();
     std::vector<NoteMapping> copyMappings(std::uint64_t* revision = nullptr) const;
+    RoutingState copyState() const;
     void replaceMappings(std::vector<NoteMapping> mappings);
+    void replaceState(std::vector<NoteMapping> mappings, bool latchEnabled);
+    void setLatchEnabled(bool enabled);
     bool replaceMappingsIfRevision(std::vector<NoteMapping> mappings, std::uint64_t expectedRevision);
     bool beginEditing(std::uint64_t expectedRevision, std::uint64_t& editingRevision);
     void setEditing(bool editing);

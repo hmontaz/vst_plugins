@@ -25,6 +25,11 @@ juce_add_plugin(MidiMapper
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(MidiMapper PRIVATE
+    Source/ChordNamer.cpp
+    Source/ChordNamer.h
+    Source/EditorColours.h
+    Source/EditorMessages.h
+    Source/EditorSizes.h
     Source/MappingState.cpp
     Source/MappingStore.cpp
     Source/MidiMappingEngine.cpp
@@ -46,7 +51,18 @@ target_link_libraries(MidiMapper PRIVATE
 include(CTest)
 if(BUILD_TESTING)
     add_executable(MidiMapperTests
+        Tests/TestMain.cpp
+        Tests/TestSupport.h
+        Tests/MidiTestSupport.h
         Tests/PluginProcessorTests.cpp
+        Tests/PluginEditorTests.cpp
+        Tests/EditorColoursTests.cpp
+        Tests/ChordNamerTests.cpp
+        Source/ChordNamer.cpp
+        Source/ChordNamer.h
+        Source/EditorColours.h
+        Source/EditorMessages.h
+        Source/EditorSizes.h
         Source/MappingState.cpp
         Source/MappingStore.cpp
         Source/MidiMappingEngine.cpp
@@ -59,5 +75,8 @@ if(BUILD_TESTING)
         JUCE_VST3_CAN_REPLACE_VST2=0
         MIDI_MAPPER_VERSION_STRING=\"${PROJECT_VERSION}\")
     target_link_libraries(MidiMapperTests PRIVATE MidiMapperAssets juce::juce_audio_utils)
-    add_test(NAME MidiMapperTests COMMAND MidiMapperTests)
+    add_test(NAME PluginProcessorTests COMMAND MidiMapperTests processor)
+    add_test(NAME PluginEditorTests COMMAND MidiMapperTests editor)
+    add_test(NAME EditorColoursTests COMMAND MidiMapperTests colours)
+    add_test(NAME ChordNamerTests COMMAND MidiMapperTests chord)
 endif()

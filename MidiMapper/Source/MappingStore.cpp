@@ -15,6 +15,33 @@ std::vector<NoteMapping> MappingStore::copyMappings(std::uint64_t* revision) con
     return current.load()->mappings;
 }
 
+RoutingState MappingStore::copyState() const
+{
+    const std::lock_guard<std::mutex> lock(mutex);
+    return *current.load();
+}
+
+void MappingStore::replaceState(std::vector<NoteMapping> mappings, bool latchEnabled)
+{
+    const std::lock_guard<std::mutex> lock(mutex);
+    auto next = std::make_unique<RoutingState>(*current.load());
+    next->mappings = std::move(mappings);
+    next->latchEnabled = latchEnabled;
+    ++next->panicGeneration;
+    publish(std::move(next));
+}
+
+void MappingStore::setLatchEnabled(bool enabled)
+{
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (current.load()->latchEnabled == enabled)
+        return;
+    auto next = std::make_unique<RoutingState>(*current.load());
+    next->latchEnabled = enabled;
+    ++next->panicGeneration;
+    publish(std::move(next));
+}
+
 void MappingStore::replaceMappings(std::vector<NoteMapping> mappings)
 {
     const std::lock_guard<std::mutex> lock(mutex);

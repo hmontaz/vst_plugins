@@ -37,6 +37,8 @@ public:
     void setEditing(bool editing);
     std::uint64_t getMappingsRevision() const noexcept;
     bool getLastMappingMatch(std::uint64_t& sequence, std::uint64_t& revision, int& row) const noexcept;
+    void setLatchEnabled(bool enabled);
+    bool isLatchEnabled() const;
 
     std::uint16_t getNoteChannels(int note) const noexcept;
     std::uint16_t getDisplayedNoteChannels(int note) const noexcept;
@@ -61,6 +63,7 @@ private:
     std::atomic<std::uint64_t> matchSequence { 0 };
     std::atomic<std::uint64_t> matchRevision { 0 };
     std::atomic<int> matchRow { -1 };
+    std::atomic<int> latchedInput { -1 };
     std::array<std::atomic<std::uint16_t>, 128> notes {};
     std::array<std::atomic<std::uint16_t>, 128> outputNotes {};
     std::array<std::array<std::uint64_t, 128>, 16> outputNoteCounts {};

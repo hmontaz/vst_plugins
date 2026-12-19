@@ -68,10 +68,11 @@ bool readSide(const juce::var& value, int& channel, std::array<bool, 128>& notes
 }
 }
 
-juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappings)
+juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappings, bool latchEnabled)
 {
     auto* root = new juce::DynamicObject();
     root->setProperty("version", 1);
+    root->setProperty("latchEnabled", latchEnabled);
     juce::Array<juce::var> entries;
     for (const auto& mapping : mappings)
     {
@@ -88,7 +89,8 @@ juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappin
     return juce::MemoryBlock(json.toRawUTF8(), static_cast<std::size_t>(json.getNumBytesAsUTF8()));
 }
 
-juce::Result MappingState::deserialize(const void* data, int size, std::vector<NoteMapping>& mappings)
+juce::Result MappingState::deserialize(const void* data, int size, std::vector<NoteMapping>& mappings,
+                                       bool& latchEnabled)
 {
     if (data == nullptr || size <= 0)
         return juce::Result::fail("Mapping state is empty");
@@ -104,6 +106,14 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
     const auto* entries = root->getProperty("maps").getArray();
     if (entries == nullptr)
         return juce::Result::fail("Mapping state must contain a maps array");
+    bool decodedLatch = false;
+    if (root->hasProperty("latchEnabled"))
+    {
+        const auto value = root->getProperty("latchEnabled");
+        if (! value.isBool())
+            return juce::Result::fail("Invalid latch setting in plugin state");
+        decodedLatch = static_cast<bool>(value);
+    }
 
     std::vector<NoteMapping> decoded;
     decoded.reserve(static_cast<std::size_t>(entries->size()));
@@ -127,5 +137,6 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
         decoded.push_back(std::move(mapping));
     }
     mappings = std::move(decoded);
+    latchEnabled = decodedLatch;
     return juce::Result::ok();
 }
