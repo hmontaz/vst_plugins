@@ -6,7 +6,49 @@
 void runPluginProcessorTests(TestContext& check)
 {
     {
+        MidiMapperProcessor instrument;
+        check(instrument.isInputMonitorEnabled(), "New instances must default to input monitoring");
+        instrument.prepareToPlay(44100.0, 128);
+        juce::AudioBuffer<float> initialAudio(2, 128);
+        juce::MidiBuffer initialMidi;
+        initialMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(90)), 17);
+        instrument.processBlock(initialAudio, initialMidi);
+        check(initialMidi.getNumEvents() == 1 && (*initialMidi.begin()).samplePosition == 17
+                  && (*initialMidi.begin()).getMessage().getNoteNumber() == 60
+                  && initialAudio.getMagnitude(0, 17, 111) > 0.0f,
+              "A new instance without mappings must play and output its input notes");
+        instrument.setInputMonitorEnabled(false);
+        check(instrument.acceptsMidi() && instrument.producesMidi() && ! instrument.isMidiEffect(),
+              "The instrument must accept and output MIDI without identifying as a MIDI effect");
+        check(instrument.getTotalNumInputChannels() == 0 && instrument.getTotalNumOutputChannels() == 2,
+              "The instrument must expose a stereo output and no audio input");
+
+        instrument.setSound(SoundPreset::none);
+        instrument.prepareToPlay(44100.0, 128);
+        NoteMapping mapping;
+        mapping.inputNotes[60] = true;
+        mapping.outputNotes[64] = true;
+        instrument.setMappings({ mapping });
+        juce::AudioBuffer<float> audio(2, 128);
+        juce::MidiBuffer midi;
+        instrument.processBlock(audio, midi);
+        for (int channel = 0; channel < audio.getNumChannels(); ++channel)
+            for (int sample = 0; sample < audio.getNumSamples(); ++sample)
+                audio.setSample(channel, sample, 0.5f);
+        midi.clear();
+        midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(90)), 17);
+        instrument.processBlock(audio, midi);
+        check(midi.getNumEvents() == 1 && (*midi.begin()).samplePosition == 17
+                  && (*midi.begin()).getMessage().isNoteOn()
+                  && (*midi.begin()).getMessage().getNoteNumber() == 64,
+              "The instrument must emit mapped MIDI at the original sample position");
+        check(audio.getMagnitude(0, 0, 128) == 0.0f && audio.getMagnitude(1, 0, 128) == 0.0f,
+              "The instrument must output silence on both audio channels");
+    }
+
+    {
         auto monitored = std::make_unique<MidiMapperProcessor>();
+        monitored->setInputMonitorEnabled(false);
         monitored->prepareToPlay(1000.0, 128);
         NoteMapping mapping;
         mapping.inputChannel = 2;
@@ -32,10 +74,11 @@ void runPluginProcessorTests(TestContext& check)
         check(events.size() == 1 && events[0].first == 0 && events[0].second.isNoteOn()
                   && events[0].second.getChannel() == 2 && events[0].second.getNoteNumber() == 64,
               "Manual monitoring must play the chord on the input channel when output follows input");
-        render();
-        render();
+        const auto fullBlocks = MonitorSettings::durationMs / 128;
+        for (int block = 1; block < fullBlocks; ++block)
+            render();
         events = render();
-        check(events.size() == 1 && events[0].first == MonitorSettings::durationMs - 3 * 128
+        check(events.size() == 1 && events[0].first == MonitorSettings::durationMs - fullBlocks * 128
                   && events[0].second.isNoteOff() && events[0].second.getNoteNumber() == 64,
               "An audition must release at the configured sample-accurate duration");
 
@@ -43,8 +86,8 @@ void runPluginProcessorTests(TestContext& check)
         render();
         check(render({ juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(90)) }).empty(),
               "A held input must share auditioned output notes");
-        render();
-        check(render().empty(), "Audition expiry must not release output held by an input");
+        for (int elapsed = 2 * 128; elapsed <= MonitorSettings::durationMs; elapsed += 128)
+            check(render().empty(), "Audition expiry must not release output held by an input");
         events = render({ juce::MidiMessage::noteOff(2, 60) });
         check(events.size() == 1 && events[0].second.isNoteOff(),
               "The final input release must stop a shared auditioned note");
@@ -113,6 +156,160 @@ void runPluginProcessorTests(TestContext& check)
               "Older state must default to monitoring off and no saved size");
     }
 
+    {
+        auto bypass = std::make_unique<MidiMapperProcessor>();
+        bypass->prepareToPlay(48000.0, 512);
+        NoteMapping mapping;
+        mapping.inputNotes[60] = true;
+        mapping.outputNotes[64] = true;
+        bypass->setMappings({ mapping });
+        bypass->setLatchEnabled(true);
+        juce::AudioBuffer<float> audio(2, 512);
+        const auto render = [&](std::initializer_list<std::pair<juce::MidiMessage, int>> input = {})
+        {
+            juce::MidiBuffer buffer;
+            for (const auto& event : input)
+                buffer.addEvent(event.first, event.second);
+            bypass->processBlock(audio, buffer);
+            std::vector<std::pair<int, juce::MidiMessage>> events;
+            for (const auto event : buffer)
+                events.emplace_back(event.samplePosition, event.getMessage());
+            return events;
+        };
+        render();
+        auto events = render({ { juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(90)), 17 } });
+        check(events.size() == 1 && events[0].second.getNoteNumber() == 60,
+              "Input monitoring must bypass mappings by default for new instances");
+        bypass->setInputMonitorEnabled(false);
+        render();
+        events = render({ { juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(90)), 17 } });
+        check(events.size() == 1 && events[0].second.getNoteNumber() == 64,
+              "Mapped notes must play normally before input monitoring is enabled");
+        bypass->setInputMonitorEnabled(true);
+        events = render({ { juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(92)), 17 } });
+        check(events.size() == 17 && events.back().first == 17 && events.back().second.isNoteOn()
+                  && events.back().second.getNoteNumber() == 60,
+              "Input monitoring must bypass even a matching mapping");
+        render({ { juce::MidiMessage::noteOff(2, 60), 17 } });
+        events = render({ { juce::MidiMessage::noteOn(2, 62, static_cast<juce::uint8>(91)), 17 } });
+        check(events.size() == 1 && events.back().first == 17 && events.back().second.isNoteOn()
+                  && events.back().second.getChannel() == 2 && events.back().second.getNoteNumber() == 62
+                  && events.back().second.getVelocity() == 91 && audio.getMagnitude(0, 17, 495) > 0.0f
+                  && bypass->getOutputNoteChannels(64) == 0 && bypass->getOutputNoteChannels(62) == 2,
+              "Input monitoring must stop mapped notes and play unmatched input with its original channel and velocity");
+        bypass->setInputMonitorEnabled(true);
+        check(render().empty(), "Re-selecting input monitoring must not interrupt held notes");
+        events = render({ { juce::MidiMessage::noteOff(2, 62), 37 } });
+        check(events.size() == 1 && events[0].first == 37 && events[0].second.isNoteOff()
+                  && events[0].second.getNoteNumber() == 62 && bypass->getOutputNoteChannels(62) == 0,
+              "Input monitoring must pass note releases through even when Latch is enabled");
+        events = render({ { juce::MidiMessage::controllerEvent(2, 1, 100), 23 } });
+        check(events.size() == 1 && events[0].first == 23 && events[0].second.isController()
+                  && events[0].second.getControllerNumber() == 1 && events[0].second.getControllerValue() == 100,
+              "Input monitoring must preserve controller messages and timing");
+        render({ { juce::MidiMessage::noteOn(2, 62, static_cast<juce::uint8>(91)), 17 } });
+        bypass->setInputMonitorEnabled(false);
+        check(render().size() == 16 && bypass->getOutputNoteChannels(62) == 0,
+              "Leaving input monitoring must stop any passed-through notes");
+        events = render({ { juce::MidiMessage::noteOn(2, 60, static_cast<juce::uint8>(90)), 17 } });
+        check(events.size() == 1 && events[0].second.getNoteNumber() == 64,
+              "Disabling input monitoring must restore mapped routing");
+
+        bypass->setInputMonitorEnabled(true);
+        bypass->setMonitorEnabled(true);
+        juce::MemoryBlock state;
+        bypass->getStateInformation(state);
+        auto restored = std::make_unique<MidiMapperProcessor>();
+        restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        check(restored->isInputMonitorEnabled() && restored->isMonitorEnabled(),
+              "Both monitor settings must be saved independently");
+        const char invalid[] = "{\"version\":1,\"maps\":[],\"inputMonitorEnabled\":1}";
+        restored->setStateInformation(invalid, static_cast<int>(sizeof(invalid) - 1));
+        check(restored->isInputMonitorEnabled() && restored->getMappings().size() == 1,
+              "Invalid input monitor state must not replace the project");
+        const char legacy[] = "{\"version\":1,\"maps\":[],\"monitorEnabled\":true}";
+        restored->setStateInformation(legacy, static_cast<int>(sizeof(legacy) - 1));
+        check(restored->isInputMonitorEnabled() && restored->isMonitorEnabled(),
+              "Older empty projects must retain mapping monitoring and enable input monitoring by default");
+        const char explicitOff[] = "{\"version\":1,\"maps\":[],\"inputMonitorEnabled\":false}";
+        restored->setStateInformation(explicitOff, static_cast<int>(sizeof(explicitOff) - 1));
+        check(! restored->isInputMonitorEnabled(), "A saved input monitor choice must override the empty default");
+        restored->setMappings({ mapping });
+        restored->setMappings({});
+        check(! restored->isInputMonitorEnabled(),
+              "Adding or removing mappings must not override the input monitor choice");
+    }
+
+    {
+        auto shared = std::make_unique<MidiMapperProcessor>();
+        shared->prepareToPlay(48000.0, 512);
+        NoteMapping mapping;
+        mapping.inputNotes[60] = true;
+        mapping.outputNotes[64] = true;
+        shared->setMappings({ mapping });
+        shared->setInputMonitorEnabled(true);
+        shared->setMonitorEnabled(true);
+        juce::AudioBuffer<float> audio(2, 512);
+        const auto render = [&](std::initializer_list<juce::MidiMessage> input = {})
+        {
+            juce::MidiBuffer buffer;
+            for (const auto& message : input)
+                buffer.addEvent(message, 17);
+            shared->processBlock(audio, buffer);
+            std::vector<juce::MidiMessage> events;
+            for (const auto event : buffer)
+                events.push_back(event.getMessage());
+            return events;
+        };
+        render();
+        auto events = render({ juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(90)) });
+        check(events.size() == 1 && events[0].isNoteOn(), "Input monitoring must play a held note");
+        shared->requestMonitor(0, shared->getMappingsRevision());
+        check(render().empty(), "A mapping audition must share an already held input note");
+        shared->setMonitorEnabled(false);
+        check(render().empty() && shared->getOutputNoteChannels(64) != 0,
+              "Ending an audition must not stop a held input note");
+        events = render({ juce::MidiMessage::noteOff(1, 64) });
+        check(events.size() == 1 && events[0].isNoteOff() && shared->getOutputNoteChannels(64) == 0,
+              "Releasing the held input must stop the shared note");
+
+        shared->setMonitorEnabled(true);
+        shared->requestMonitor(0, shared->getMappingsRevision());
+        events = render();
+        check(events.size() == 1 && events[0].isNoteOn(), "A mapping audition must play during input monitoring");
+        check(render({ juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(90)) }).empty(),
+              "An input note must share an already auditioned note");
+        check(render({ juce::MidiMessage::noteOff(1, 64) }).empty(),
+              "Releasing input must not stop a note still being auditioned");
+        shared->setMonitorEnabled(false);
+        events = render();
+        check(events.size() == 1 && events[0].isNoteOff() && shared->getOutputNoteChannels(64) == 0,
+              "Ending the audition must release the shared note after input release");
+
+        shared->setMonitorEnabled(true);
+        render({ juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(90)) });
+        render({ juce::MidiMessage::noteOn(1, 64, static_cast<juce::uint8>(90)) });
+        shared->requestMonitor(0, shared->getMappingsRevision());
+        render();
+        render({ juce::MidiMessage::noteOff(1, 64) });
+        render({ juce::MidiMessage::noteOff(1, 64) });
+        shared->setMonitorEnabled(false);
+        events = render();
+        check(events.size() == 2 && events[0].isNoteOff() && events[1].isNoteOff()
+                  && shared->getOutputNoteChannels(64) == 0,
+              "Repeated input notes shared with an audition must all be released");
+
+        shared->setMonitorEnabled(true);
+        shared->requestMonitor(0, shared->getMappingsRevision());
+        render();
+        events = render({ juce::MidiMessage::noteOn(2, 64, static_cast<juce::uint8>(90)) });
+        check(events.size() == 1 && events[0].isNoteOn() && events[0].getChannel() == 2,
+              "An audition must not suppress the same input note on another channel");
+        render({ juce::MidiMessage::noteOff(2, 64) });
+        shared->setMonitorEnabled(false);
+        render();
+    }
+
     MidiMapperProcessor processor;
     juce::AudioBuffer<float> audio(0, 128);
     juce::MidiBuffer midi;
@@ -145,6 +342,7 @@ void runPluginProcessorTests(TestContext& check)
 
     {
         MidiMapperProcessor mapped;
+        mapped.setInputMonitorEnabled(false);
         juce::AudioBuffer<float> silentAudio(0, 128);
         mapped.prepareToPlay(44100.0, 128);
         const auto render = [&](std::initializer_list<juce::MidiMessage> messages)
@@ -231,8 +429,9 @@ void runPluginProcessorTests(TestContext& check)
         MidiMapperProcessor legacyProcessor;
         legacyProcessor.setStateInformation(legacy, static_cast<int>(sizeof(legacy) - 1));
         const auto legacyMaps = legacyProcessor.getMappings();
-        check(legacyMaps.size() == 1 && ! legacyMaps[0].ignoreInputOctave && legacyMaps[0].inputNotes[60],
-              "Existing project state must load with ignore octave disabled");
+        check(legacyMaps.size() == 1 && ! legacyMaps[0].ignoreInputOctave && legacyMaps[0].inputNotes[60]
+                  && ! legacyProcessor.isInputMonitorEnabled(),
+              "Older projects with mappings must retain mapping routing and exact octave matching");
         const char invalidOctave[] =
             "{\"version\":1,\"maps\":[{\"title\":\"bad\",\"input\":{\"channel\":null,\"notes\":[60],"
             "\"ignoreOctave\":1},\"output\":{\"channel\":null,\"notes\":[64]}}]}";

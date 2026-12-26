@@ -7,6 +7,24 @@
 
 namespace
 {
+int soundItemId(SoundPreset sound)
+{
+    switch (sound)
+    {
+        case SoundPreset::none: return 1;
+        case SoundPreset::electricPiano: return 3;
+        case SoundPreset::hollowPad: return 4;
+        case SoundPreset::piano: return 5;
+        case SoundPreset::sweepPad: return 6;
+        case SoundPreset::churchOrgan: return 7;
+        case SoundPreset::rockOrgan: return 8;
+        case SoundPreset::string: return 10;
+        case SoundPreset::brass: return 9;
+    }
+    jassertfalse;
+    return 1;
+}
+
 void configureIconButton(juce::DrawableButton& button, const void* data, std::size_t dataSize)
 {
     const auto image = juce::Drawable::createFromImageData(data, dataSize);
@@ -77,6 +95,19 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
         processor.setMonitorEnabled(monitorButton.getToggleState());
         refreshMappings();
         setInfoStatus(monitorButton.getToggleState() ? EditorMessages::monitorEnabled : EditorMessages::monitorDisabled);
+    };
+    configureIconButton(inputMonitorButton, BinaryData::Monitor_svg, BinaryData::Monitor_svgSize);
+    configureButton(inputMonitorButton);
+    addAndMakeVisible(inputMonitorButton);
+    inputMonitorButton.setTooltip(EditorMessages::inputMonitorTooltip);
+    inputMonitorButton.setClickingTogglesState(true);
+    inputMonitorButton.setToggleState(processor.isInputMonitorEnabled(), juce::dontSendNotification);
+    inputMonitorButton.onClick = [this]
+    {
+        processor.setInputMonitorEnabled(inputMonitorButton.getToggleState());
+        refreshMappings();
+        setInfoStatus(inputMonitorButton.getToggleState() ? EditorMessages::inputMonitorEnabled
+                                                          : EditorMessages::inputMonitorDisabled);
     };
     configureIconButton(learnButton, BinaryData::Learn_svg, BinaryData::Learn_svgSize);
     configureButton(learnButton);
@@ -166,8 +197,16 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     addAndMakeVisible(mapList);
     mapList.setColour(juce::ListBox::backgroundColourId, EditorColours::controlBackground);
     mapList.setRowHeight(EditorSizes::mappingRowHeight);
-    for (auto* button : { &addButton, &deleteButton, &upButton, &downButton,
-                          &saveButton, &cancelButton })
+    configureIconButton(addButton, BinaryData::Add_svg, BinaryData::Add_svgSize);
+    configureIconButton(deleteButton, BinaryData::Delete_svg, BinaryData::Delete_svgSize);
+    configureIconButton(upButton, BinaryData::Up_svg, BinaryData::Up_svgSize);
+    configureIconButton(downButton, BinaryData::Down_svg, BinaryData::Down_svgSize);
+    addButton.setTooltip(EditorMessages::addTooltip);
+    deleteButton.setTooltip(EditorMessages::deleteTooltip);
+    upButton.setTooltip(EditorMessages::upTooltip);
+    downButton.setTooltip(EditorMessages::downTooltip);
+    for (auto* button : std::initializer_list<juce::Button*> { &addButton, &deleteButton, &upButton, &downButton,
+                                                                &saveButton, &cancelButton })
     {
         configureButton(*button);
         addAndMakeVisible(button);
@@ -191,14 +230,48 @@ MidiMapperEditor::MidiMapperEditor(MidiMapperProcessor &p)
     };
     for (auto* component : std::initializer_list<juce::Component*> {
              &titleLabel, &titleEditor, &inputChannelLabel, &inputChannel, &ignoreOctave,
-             &outputChannelLabel, &outputChannel })
+             &outputChannelLabel, &outputChannel, &soundLabel, &soundSelection })
         addAndMakeVisible(component);
     addAndMakeVisible(statusLabel);
-    for (auto* label : { &titleLabel, &inputChannelLabel, &outputChannelLabel })
+    for (auto* label : { &titleLabel, &inputChannelLabel, &outputChannelLabel, &soundLabel })
         label->setColour(juce::Label::textColourId, EditorColours::text);
     titleEditor.setName("Title");
     inputChannel.setName("Input channel");
     outputChannel.setName("Output channel");
+    soundSelection.setName("Sound");
+    soundSelection.setTooltip(EditorMessages::soundTooltip);
+    soundSelection.setScrollWheelEnabled(true);
+    soundSelection.addItem("None", 1);
+    soundSelection.addItem("Brass", 9);
+    soundSelection.addItem("Church Organ", 7);
+    soundSelection.addItem("Electric Piano", 3);
+    soundSelection.addItem("Hollow Pad", 4);
+    soundSelection.addItem("Piano", 5);
+    soundSelection.addItem("Rock Organ", 8);
+    soundSelection.addItem("String", 10);
+    soundSelection.addItem("Sweep Pad", 6);
+    soundSelection.setSelectedId(soundItemId(processor.getSound()), juce::dontSendNotification);
+    soundSelection.onChange = [this]
+    {
+        if (processor.getStateRestoreGeneration() != lastStateRestoreGeneration)
+        {
+            soundSelection.setSelectedId(soundItemId(processor.getSound()), juce::dontSendNotification);
+            return;
+        }
+        switch (soundSelection.getSelectedId())
+        {
+            case 1: processor.setSound(SoundPreset::none); break;
+            case 3: processor.setSound(SoundPreset::electricPiano); break;
+            case 4: processor.setSound(SoundPreset::hollowPad); break;
+            case 5: processor.setSound(SoundPreset::piano); break;
+            case 6: processor.setSound(SoundPreset::sweepPad); break;
+            case 7: processor.setSound(SoundPreset::churchOrgan); break;
+            case 8: processor.setSound(SoundPreset::rockOrgan); break;
+            case 9: processor.setSound(SoundPreset::brass); break;
+            case 10: processor.setSound(SoundPreset::string); break;
+            default: jassertfalse; break;
+        }
+    };
     statusLabel.setName("Status");
     statusLabel.setFont(statusLabel.getFont().withHeight(EditorSizes::statusFont));
     statusLabel.setColour(juce::Label::textColourId, EditorColours::statusText);
@@ -356,7 +429,7 @@ void MidiMapperEditor::resized()
     if (! restoringEditorSize)
         processor.setEditorSize(getWidth(), getHeight());
     const int contentRight = getWidth() - EditorSizes::contentRightInset;
-    monitorButton.setBounds(EditorSizes::monitorButton.translated(contentRight, 0));
+    inputMonitorButton.setBounds(EditorSizes::inputMonitorButton);
     latchButton.setBounds(EditorSizes::latchButton.translated(contentRight, 0));
     learnButton.setBounds(EditorSizes::inputLearnButton.translated(contentRight, 0));
     clearButton.setBounds(EditorSizes::inputClearButton.translated(contentRight, 0));
@@ -372,6 +445,8 @@ void MidiMapperEditor::resized()
     ignoreOctave.setBounds(EditorSizes::ignoreOctave);
     outputChannelLabel.setBounds(EditorSizes::outputChannelLabel);
     outputChannel.setBounds(EditorSizes::outputChannel);
+    soundLabel.setBounds(EditorSizes::soundLabel);
+    soundSelection.setBounds(EditorSizes::soundSelection);
     statusLabel.setBounds(EditorSizes::statusLeftInset, getHeight() - EditorSizes::statusHeight,
                           getWidth() - EditorSizes::statusWidthInset, EditorSizes::statusHeight);
 
@@ -380,6 +455,7 @@ void MidiMapperEditor::resized()
     deleteButton.setBounds(EditorSizes::deleteButton.translated(listX, 0));
     upButton.setBounds(EditorSizes::upButton.translated(listX, 0));
     downButton.setBounds(EditorSizes::downButton.translated(listX, 0));
+    monitorButton.setBounds(EditorSizes::monitorButton.translated(listX, 0));
     mapList.setBounds(EditorSizes::mappingList.withHeight(getHeight() - EditorSizes::mappingListHeightInset)
                                                  .translated(listX, 0));
     saveButton.setBounds(EditorSizes::saveButton.translated(listX, getHeight() - EditorSizes::mappingButtonsBottomInset));
@@ -553,6 +629,7 @@ void MidiMapperEditor::refreshMappings()
     mappings = processor.getMappings(&displayedRevision);
     latchButton.setToggleState(processor.isLatchEnabled(), juce::dontSendNotification);
     monitorButton.setToggleState(processor.isMonitorEnabled(), juce::dontSendNotification);
+    inputMonitorButton.setToggleState(processor.isInputMonitorEnabled(), juce::dontSendNotification);
     mapList.updateContent();
     mapList.repaint();
     updateControls();
@@ -711,6 +788,7 @@ void MidiMapperEditor::updateControls()
     const bool validSelection = row >= 0 && row < static_cast<int>(mappings.size());
     latchButton.setEnabled(! editing);
     monitorButton.setEnabled(! editing);
+    inputMonitorButton.setEnabled(! editing);
     addButton.setEnabled(! editing);
     deleteButton.setEnabled(! editing && validSelection);
     upButton.setEnabled(! editing && validSelection && row > 0);
@@ -744,6 +822,7 @@ void MidiMapperEditor::timerCallback()
     if (restoreGeneration != lastStateRestoreGeneration)
     {
         lastStateRestoreGeneration = restoreGeneration;
+        soundSelection.setSelectedId(soundItemId(processor.getSound()), juce::dontSendNotification);
         restoreEditorSize();
     }
     if (statusKind == StatusKind::info && juce::Time::getMillisecondCounter() - infoStatusStartedAt >= 3000)

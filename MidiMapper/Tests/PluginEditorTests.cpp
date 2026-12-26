@@ -1,13 +1,90 @@
 #include "MidiTestSupport.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/EditorColours.h"
+#include "../Source/EditorSizes.h"
 #include <algorithm>
 #include <memory>
 
 void runPluginEditorTests(TestContext& check)
 {
     {
+        auto layoutProcessor = std::make_unique<MidiMapperProcessor>();
+        layoutProcessor->setEditorSize(820, 420);
+        auto layout = std::make_unique<MidiMapperEditor>(*layoutProcessor);
+        juce::ComboBox* sound = nullptr;
+        juce::ComboBox* outputChannel = nullptr;
+        juce::Label* soundLabel = nullptr;
+        juce::Label* status = nullptr;
+        juce::Button* add = nullptr;
+        juce::DrawableButton* inputMonitor = nullptr;
+        juce::DrawableButton* mappingMonitor = nullptr;
+        std::array<juce::DrawableButton*, 4> mappingButtons {};
+        juce::ListBox* list = nullptr;
+        for (auto* child : layout->getChildren())
+        {
+            if (auto* box = dynamic_cast<juce::ComboBox*>(child))
+            {
+                if (box->getName() == "Sound") sound = box;
+                if (box->getName() == "Output channel") outputChannel = box;
+            }
+            if (auto* label = dynamic_cast<juce::Label*>(child))
+            {
+                if (label->getText() == "Sound") soundLabel = label;
+                if (label->getName() == "Status") status = label;
+            }
+            if (auto* button = dynamic_cast<juce::Button*>(child))
+                if (button->getButtonText() == "Add") add = button;
+            if (auto* button = dynamic_cast<juce::DrawableButton*>(child))
+            {
+                if (button->getButtonText() == "Monitor input") inputMonitor = button;
+                if (button->getButtonText() == "Monitor") mappingMonitor = button;
+                if (button->getButtonText() == "Add") mappingButtons[0] = button;
+                if (button->getButtonText() == "Delete") mappingButtons[1] = button;
+                if (button->getButtonText() == "Up") mappingButtons[2] = button;
+                if (button->getButtonText() == "Down") mappingButtons[3] = button;
+            }
+            if (auto* candidate = dynamic_cast<juce::ListBox*>(child))
+                list = candidate;
+        }
+        check(sound != nullptr && soundLabel != nullptr && outputChannel != nullptr
+                  && status != nullptr && add != nullptr && list != nullptr
+                  && inputMonitor != nullptr && mappingMonitor != nullptr,
+              "The sound selector and mapping controls must exist");
+        if (sound != nullptr && soundLabel != nullptr && outputChannel != nullptr
+            && status != nullptr && add != nullptr && list != nullptr
+            && inputMonitor != nullptr && mappingMonitor != nullptr)
+        {
+            for (auto* button : mappingButtons)
+                check(button != nullptr && button->getNormalImage() != nullptr && button->getTooltip().isNotEmpty(),
+                      "Mapping actions must have accessible icons and tooltips");
+            check(inputMonitor->getToggleState(), "New instances must show input monitoring enabled");
+            add->onClick();
+            for (const auto size : { juce::Point<int> { 820, 420 }, { 1100, 500 }, { 1470, 1000 } })
+            {
+                layout->setBoundsConstrained({ 0, 0, size.x, size.y });
+                check(sound->isVisible() && soundLabel->isVisible()
+                          && soundLabel->getY() == sound->getY()
+                          && soundLabel->getRight() <= sound->getX()
+                          && sound->getBottom() <= EditorSizes::inputHeading.getY()
+                          && sound->getRight() <= inputMonitor->getX()
+                          && sound->getY() == inputMonitor->getY()
+                          && sound->getHeight() == inputMonitor->getHeight()
+                          && inputMonitor->getBottom() <= EditorSizes::inputHeading.getY()
+                          && inputMonitor->getRight() <= list->getX(),
+                      "The sound menu must remain above MIDI Input without overlapping the mapping list");
+                check(mappingMonitor->getX() >= list->getX() && mappingMonitor->getRight() <= list->getRight()
+                          && mappingMonitor->getBottom() <= list->getY(),
+                      "The mapping monitor must remain next to the mapping action buttons");
+                check(! inputMonitor->isEnabled(), "Input monitoring must not change during mapping edits");
+                check(outputChannel->isVisible() && outputChannel->getBottom() <= status->getY(),
+                      "The minimum editor height must fit the mapping controls above the status bar");
+            }
+        }
+    }
+
+    {
         auto monitored = std::make_unique<MidiMapperProcessor>();
+        monitored->setInputMonitorEnabled(false);
         monitored->prepareToPlay(1000.0, 128);
         NoteMapping first;
         first.inputNotes[60] = true;
@@ -19,6 +96,7 @@ void runPluginEditorTests(TestContext& check)
         auto monitorEditor = std::make_unique<MidiMapperEditor>(*monitored);
         juce::ListBox* list = nullptr;
         juce::DrawableButton* monitor = nullptr;
+        juce::DrawableButton* inputMonitor = nullptr;
         juce::DrawableButton* latch = nullptr;
         juce::MidiKeyboardComponent* inputKeyboard = nullptr;
         juce::MidiKeyboardComponent* outputKeyboard = nullptr;
@@ -34,24 +112,26 @@ void runPluginEditorTests(TestContext& check)
             if (auto* candidate = dynamic_cast<juce::DrawableButton*>(child))
             {
                 if (candidate->getButtonText() == "Monitor") monitor = candidate;
+                if (candidate->getButtonText() == "Monitor input") inputMonitor = candidate;
                 if (candidate->getButtonText() == "Latch") latch = candidate;
             }
         }
-        check(list != nullptr && monitor != nullptr && latch != nullptr
+        check(list != nullptr && monitor != nullptr && inputMonitor != nullptr && latch != nullptr
                   && monitor->getNormalImage() != nullptr && latch->getNormalImage() != nullptr
+                  && inputMonitor->getNormalImage() != nullptr && inputMonitor->getTooltip().isNotEmpty()
                   && monitor->getTooltip().isNotEmpty() && latch->getTooltip().isNotEmpty(),
               "Latch and monitor must have accessible icon buttons");
         check(inputKeyboard != nullptr && outputKeyboard != nullptr, "Both keyboards must be present");
-        if (monitor != nullptr && inputKeyboard != nullptr && outputKeyboard != nullptr)
+        if (monitor != nullptr && list != nullptr)
         {
-            const auto inOutputSection = [&]
+            const auto nextToList = [&]
             {
-                return monitor->getY() >= inputKeyboard->getBottom()
-                    && monitor->getBottom() <= outputKeyboard->getY();
+                return monitor->getX() >= list->getX() && monitor->getRight() <= list->getRight()
+                    && monitor->getBottom() <= list->getY();
             };
-            check(inOutputSection(), "Monitor must be positioned in the output section");
+            check(nextToList(), "Mapping monitor must be positioned next to the list");
             monitorEditor->setBoundsConstrained({ 0, 0, 1200, 700 });
-            check(inOutputSection(), "Monitor must remain in the output section after resizing");
+            check(nextToList(), "Mapping monitor must remain next to the list after resizing");
         }
         juce::AudioBuffer<float> audio(0, 128);
         const auto render = [&](std::initializer_list<juce::MidiMessage> input = {})
@@ -109,6 +189,20 @@ void runPluginEditorTests(TestContext& check)
             check(released.size() == 1 && released[0].isNoteOff() && render().empty(),
                   "MIDI-driven selection must not trigger an audition");
         }
+        if (inputMonitor != nullptr && monitor != nullptr)
+        {
+            inputMonitor->setToggleState(true, juce::sendNotificationSync);
+            check(monitored->isInputMonitorEnabled() && monitored->isMonitorEnabled(),
+                  "Input and mapping monitors must be independently selectable");
+            render();
+            if (list != nullptr)
+            {
+                list->keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+                const auto played = render();
+                check(played.size() == 1 && played[0].isNoteOn() && played[0].getNoteNumber() == 64,
+                      "Mapping selection must still audition while input monitoring is enabled");
+            }
+        }
         monitorEditor->setBoundsConstrained({ 0, 0, 1200, 700 });
         juce::MemoryBlock state;
         monitored->getStateInformation(state);
@@ -117,6 +211,13 @@ void runPluginEditorTests(TestContext& check)
         auto restoredEditor = std::make_unique<MidiMapperEditor>(*restored);
         check(restoredEditor->getWidth() == 1200 && restoredEditor->getHeight() == 700,
               "Reopening an editor must restore the saved dimensions");
+        juce::DrawableButton* restoredInputMonitor = nullptr;
+        for (auto* child : restoredEditor->getChildren())
+            if (auto* button = dynamic_cast<juce::DrawableButton*>(child))
+                if (button->getButtonText() == "Monitor input") restoredInputMonitor = button;
+        check(restoredInputMonitor != nullptr && restoredInputMonitor->getToggleState(),
+              "Reopening the editor must show the saved input monitor state");
+        monitored->setInputMonitorEnabled(false);
         monitored->setEditorSize(1300, 800);
         monitored->getStateInformation(state);
         restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
@@ -127,6 +228,8 @@ void runPluginEditorTests(TestContext& check)
         }
         check(restoredEditor->getWidth() == 1300 && restoredEditor->getHeight() == 800,
               "Loading project state must update the size of an open editor");
+        check(restoredInputMonitor != nullptr && ! restoredInputMonitor->getToggleState(),
+              "Loading project state must update the open input monitor button");
     }
 
     MidiMapperProcessor processor;
@@ -837,6 +940,7 @@ void runPluginEditorTests(TestContext& check)
     }
     {
         MidiMapperProcessor previewProcessor;
+        previewProcessor.setInputMonitorEnabled(false);
         previewProcessor.prepareToPlay(44100.0, 128);
         NoteMapping first;
         first.inputNotes[48] = true;
@@ -1076,6 +1180,7 @@ void runPluginEditorTests(TestContext& check)
     }
     {
         MidiMapperProcessor closingProcessor;
+        closingProcessor.setInputMonitorEnabled(false);
         {
             MidiMapperEditor closingEditor(closingProcessor);
             for (auto* child : closingEditor.getChildren())
@@ -1099,6 +1204,7 @@ void runPluginEditorTests(TestContext& check)
     {
         auto latchedProcessor = std::make_unique<MidiMapperProcessor>();
         auto& latched = *latchedProcessor;
+        latched.setInputMonitorEnabled(false);
         juce::AudioBuffer<float> audioBuffer(0, 128);
         latched.prepareToPlay(44100.0, 128);
         NoteMapping first;

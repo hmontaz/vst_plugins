@@ -1,0 +1,39 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "windows-x64",
+            "displayName": "Windows 64-bit",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "x64",
+            "binaryDir": "${sourceDir}\\build\\x64-sounds",
+            "cacheVariables": {
+                "BUILD_TESTING": "ON"
+            }
+        },
+        {
+            "name": "windows-x86",
+            "displayName": "Windows 32-bit",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "win32",
+            "binaryDir": "${sourceDir}\\build",
+            "cacheVariables": {
+                "BUILD_TESTING": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "windows-x64",
+            "configurePreset": "windows-x64",
+            "configuration": "Release",
+            "targets": ["MidiMapper_VST3"]
+        },
+        {
+            "name": "windows-x86",
+            "configurePreset": "windows-x86",
+            "configuration": "Release",
+            "targets": ["MidiMapper_VST3"]
+        }
+    ]
+}

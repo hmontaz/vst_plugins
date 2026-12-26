@@ -28,10 +28,13 @@ private:
     void releaseInput(int channel, int note, int samplePosition);
     void releaseMonitor(int samplePosition);
     void startMonitor(const NoteMapping& mapping, std::int64_t durationSamples);
+    void releaseOutput(int channel, int note, int samplePosition);
+    void forwardPassthrough(const juce::MidiMessage& message, const juce::MidiMessageMetadata& metadata);
 
     std::array<std::array<ActiveInput, 128>, 16> activeInputs {};
     std::array<std::array<unsigned int, 128>, 16> passthroughInputs {};
     std::array<std::array<unsigned int, 128>, 16> outputReferences {};
+    std::array<std::array<unsigned int, 128>, 16> outputNotesSent {};
     std::bitset<128> monitorNotes;
     std::int64_t monitorRemainingSamples = 0;
     int monitorChannel = 0;

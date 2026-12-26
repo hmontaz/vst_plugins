@@ -101,6 +101,7 @@ private:
     ButtonLookAndFeel buttonLookAndFeel;
     juce::DrawableButton latchButton { "Latch", juce::DrawableButton::ImageFitted };
     juce::DrawableButton monitorButton { "Monitor", juce::DrawableButton::ImageFitted };
+    juce::DrawableButton inputMonitorButton { "Monitor input", juce::DrawableButton::ImageFitted };
     juce::DrawableButton learnButton { "Learn", juce::DrawableButton::ImageFitted };
     juce::DrawableButton clearButton { "Clear", juce::DrawableButton::ImageFitted };
     juce::MidiKeyboardState keyboardState;
@@ -110,10 +111,10 @@ private:
     juce::MidiKeyboardState outputKeyboardState;
     SelectionKeyboard outputKeyboard { outputKeyboardState };
     MappingList mapList { *this };
-    juce::TextButton addButton { "Add" };
-    juce::TextButton deleteButton { "Delete" };
-    juce::TextButton upButton { "Up" };
-    juce::TextButton downButton { "Down" };
+    juce::DrawableButton addButton { "Add", juce::DrawableButton::ImageFitted };
+    juce::DrawableButton deleteButton { "Delete", juce::DrawableButton::ImageFitted };
+    juce::DrawableButton upButton { "Up", juce::DrawableButton::ImageFitted };
+    juce::DrawableButton downButton { "Down", juce::DrawableButton::ImageFitted };
     juce::TextButton saveButton { "Save" };
     juce::TextButton cancelButton { "Cancel" };
     juce::Label titleLabel { {}, "Title" };
@@ -123,6 +124,8 @@ private:
     juce::ToggleButton ignoreOctave { "Ignore octave" };
     juce::Label outputChannelLabel { {}, "Output channel" };
     juce::ComboBox outputChannel;
+    juce::Label soundLabel { {}, "Sound" };
+    juce::ComboBox soundSelection;
     juce::Label statusLabel;
     juce::TooltipWindow tooltipWindow { this };
     std::vector<NoteMapping> mappings;

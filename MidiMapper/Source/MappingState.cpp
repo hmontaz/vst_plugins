@@ -74,6 +74,19 @@ juce::MemoryBlock MappingState::serialize(const std::vector<NoteMapping>& mappin
     root->setProperty("version", 1);
     root->setProperty("latchEnabled", settings.latchEnabled);
     root->setProperty("monitorEnabled", settings.monitorEnabled);
+    root->setProperty("inputMonitorEnabled", settings.inputMonitorEnabled);
+    switch (settings.sound)
+    {
+        case SoundPreset::none:          root->setProperty("sound", "none"); break;
+        case SoundPreset::electricPiano: root->setProperty("sound", "electricPiano"); break;
+        case SoundPreset::hollowPad:     root->setProperty("sound", "hollowPad"); break;
+        case SoundPreset::piano:         root->setProperty("sound", "piano"); break;
+        case SoundPreset::sweepPad:      root->setProperty("sound", "sweepPad"); break;
+        case SoundPreset::churchOrgan:   root->setProperty("sound", "churchOrgan"); break;
+        case SoundPreset::rockOrgan:     root->setProperty("sound", "rockOrgan"); break;
+        case SoundPreset::string:        root->setProperty("sound", "string"); break;
+        case SoundPreset::brass:         root->setProperty("sound", "brass"); break;
+    }
     if (settings.windowWidth > 0 && settings.windowHeight > 0)
     {
         auto* window = new juce::DynamicObject();
@@ -115,6 +128,29 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
     if (entries == nullptr)
         return juce::Result::fail("Mapping state must contain a maps array");
     Settings decodedSettings;
+    decodedSettings.inputMonitorEnabled = entries->isEmpty();
+    if (root->hasProperty("sound"))
+    {
+        const auto value = root->getProperty("sound");
+        if (! value.isString())
+            return juce::Result::fail("Invalid sound setting in plugin state");
+        const auto sound = value.toString();
+        if (sound == "none") decodedSettings.sound = SoundPreset::none;
+        else if (sound == "warmPad")
+        {
+            decodedSettings.sound = SoundPreset::sweepPad;
+            juce::Logger::writeToLog("Warm Pad was removed; restoring Sweep Pad instead");
+        }
+        else if (sound == "electricPiano") decodedSettings.sound = SoundPreset::electricPiano;
+        else if (sound == "hollowPad") decodedSettings.sound = SoundPreset::hollowPad;
+        else if (sound == "piano") decodedSettings.sound = SoundPreset::piano;
+        else if (sound == "sweepPad") decodedSettings.sound = SoundPreset::sweepPad;
+        else if (sound == "churchOrgan") decodedSettings.sound = SoundPreset::churchOrgan;
+        else if (sound == "rockOrgan") decodedSettings.sound = SoundPreset::rockOrgan;
+        else if (sound == "string") decodedSettings.sound = SoundPreset::string;
+        else if (sound == "brass") decodedSettings.sound = SoundPreset::brass;
+        else return juce::Result::fail("Invalid sound setting in plugin state");
+    }
     if (root->hasProperty("latchEnabled"))
     {
         const auto value = root->getProperty("latchEnabled");
@@ -128,6 +164,13 @@ juce::Result MappingState::deserialize(const void* data, int size, std::vector<N
         if (! value.isBool())
             return juce::Result::fail("Invalid monitor setting in plugin state");
         decodedSettings.monitorEnabled = static_cast<bool>(value);
+    }
+    if (root->hasProperty("inputMonitorEnabled"))
+    {
+        const auto value = root->getProperty("inputMonitorEnabled");
+        if (! value.isBool())
+            return juce::Result::fail("Invalid input monitor setting in plugin state");
+        decodedSettings.inputMonitorEnabled = static_cast<bool>(value);
     }
     if (root->hasProperty("window"))
     {

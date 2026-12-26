@@ -1,5 +1,3 @@
 {
-    "cmake.buildDirectory": "${workspaceFolder}\\build\\x64",
-    "cmake.generator": "Visual Studio 17 2022",
-    "cmake.platform": "x64"
+    "cmake.useCMakePresets": "always"
 }
