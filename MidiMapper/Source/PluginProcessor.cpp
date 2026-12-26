@@ -3,7 +3,8 @@
 #include "MonitorSettings.h"
 #include <cmath>
 
-MidiMapperProcessor::MidiMapperProcessor() : AudioProcessor(BusesProperties()) {}
+MidiMapperProcessor::MidiMapperProcessor()
+    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
 
 void MidiMapperProcessor::prepareToPlay(double sampleRate, int)
 {
@@ -12,6 +13,7 @@ void MidiMapperProcessor::prepareToPlay(double sampleRate, int)
                   "Monitor velocity must be a MIDI velocity");
     clearNotes();
     mappingEngine.prepare();
+    soundEngine.prepare(sampleRate);
     monitorDurationSamples = juce::jmax<std::int64_t>(
         1, static_cast<std::int64_t>(std::llround(sampleRate * MonitorSettings::durationMs / 1000.0)));
     consumedMonitorRequest = monitorRequestSequence.load();
@@ -21,13 +23,16 @@ void MidiMapperProcessor::releaseResources()
 {
     clearNotes();
     mappingEngine.reset();
+    soundEngine.reset();
 }
 
 void MidiMapperProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     const auto state = mappingStore.copyState();
     const auto [width, height] = getEditorSize();
-    destination = MappingState::serialize(state.mappings, { state.latchEnabled, state.monitorEnabled, width, height });
+    destination = MappingState::serialize(state.mappings,
+                                          { state.latchEnabled, state.monitorEnabled, width, height, getSound(),
+                                            state.inputMonitorEnabled });
 }
 
 void MidiMapperProcessor::setStateInformation(const void* data, int size)
@@ -45,6 +50,7 @@ void MidiMapperProcessor::setStateInformation(const void* data, int size)
     editorSize.store((static_cast<std::uint64_t>(settings.windowWidth) << 32)
                      | static_cast<std::uint32_t>(settings.windowHeight));
     mappingStore.replaceState(std::move(restored), settings);
+    setSound(settings.sound);
     ++stateRestoreGeneration;
 }
 
@@ -66,6 +72,26 @@ void MidiMapperProcessor::setMonitorEnabled(bool enabled)
 bool MidiMapperProcessor::isMonitorEnabled() const
 {
     return mappingStore.copyState().monitorEnabled;
+}
+
+void MidiMapperProcessor::setInputMonitorEnabled(bool enabled)
+{
+    mappingStore.setInputMonitorEnabled(enabled);
+}
+
+bool MidiMapperProcessor::isInputMonitorEnabled() const
+{
+    return mappingStore.copyState().inputMonitorEnabled;
+}
+
+void MidiMapperProcessor::setSound(SoundPreset newSound) noexcept
+{
+    sound.store(newSound, std::memory_order_relaxed);
+}
+
+SoundPreset MidiMapperProcessor::getSound() const noexcept
+{
+    return sound.load(std::memory_order_relaxed);
 }
 
 void MidiMapperProcessor::requestMonitor(int row, std::uint64_t revision) noexcept
@@ -288,6 +314,8 @@ bool MidiMapperProcessor::isOutputLearnEnabled() const noexcept
 
 void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi)
 {
+    audio.clear();
+
     for (const auto metadata : midi)
     {
         if (metadata.numBytes != 3 || (metadata.data[0] & 0xf0) == 0xf0)
@@ -359,6 +387,8 @@ void MidiMapperProcessor::processBlock(juce::AudioBuffer<float>& audio, juce::Mi
     }
     mappingStore.release();
     updateOutputNotes(midi);
+    const juce::ScopedNoDenormals noDenormals;
+    soundEngine.render(audio, midi, getSound());
 }
 
 juce::AudioProcessorEditor* MidiMapperProcessor::createEditor()

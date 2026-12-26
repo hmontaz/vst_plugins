@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MidiMapper VERSION 0.1.0 LANGUAGES C CXX)
+project(MidiMapper VERSION 0.1.1 LANGUAGES C CXX)
 
 set(JUCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../vst_dev/JUCE" CACHE PATH "Path to the JUCE source directory")
 if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
@@ -11,7 +11,11 @@ juce_add_binary_data(MidiMapperAssets SOURCES
     Assets/Learn.svg
     Assets/Clear.svg
     Assets/Latch.svg
-    Assets/Monitor.svg)
+    Assets/Monitor.svg
+    Assets/Add.svg
+    Assets/Delete.svg
+    Assets/Up.svg
+    Assets/Down.svg)
 
 juce_add_plugin(MidiMapper
     COMPANY_NAME "Hossein Montazeri"
@@ -21,7 +25,9 @@ juce_add_plugin(MidiMapper
     PLUGIN_CODE Mmap
     FORMATS VST3
     PRODUCT_NAME "MIDI Mapper"
-    IS_MIDI_EFFECT TRUE
+    IS_SYNTH TRUE
+    IS_MIDI_EFFECT FALSE
+    VST3_CATEGORIES Instrument
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE)
@@ -36,6 +42,15 @@ target_sources(MidiMapper PRIVATE
     Source/MappingStore.cpp
     Source/MidiMappingEngine.cpp
     Source/MonitorSettings.h
+    Source/SoundEngine.cpp
+    Source/Sounds/Brass.h
+    Source/Sounds/ElectricPiano.h
+    Source/Sounds/HollowPad.h
+    Source/Sounds/Piano.h
+    Source/Sounds/SweepPad.h
+    Source/Sounds/ChurchOrgan.h
+    Source/Sounds/RockOrgan.h
+    Source/Sounds/StringSound.h
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 
@@ -61,6 +76,7 @@ if(BUILD_TESTING)
         Tests/PluginEditorTests.cpp
         Tests/EditorColoursTests.cpp
         Tests/ChordNamerTests.cpp
+        Tests/SoundTests.cpp
         Source/ChordNamer.cpp
         Source/ChordNamer.h
         Source/EditorColours.h
@@ -70,6 +86,15 @@ if(BUILD_TESTING)
         Source/MappingStore.cpp
         Source/MidiMappingEngine.cpp
         Source/MonitorSettings.h
+        Source/SoundEngine.cpp
+        Source/Sounds/Brass.h
+        Source/Sounds/ElectricPiano.h
+        Source/Sounds/HollowPad.h
+        Source/Sounds/Piano.h
+        Source/Sounds/SweepPad.h
+        Source/Sounds/ChurchOrgan.h
+        Source/Sounds/RockOrgan.h
+        Source/Sounds/StringSound.h
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp)
     target_compile_features(MidiMapperTests PRIVATE cxx_std_17)
@@ -83,4 +108,5 @@ if(BUILD_TESTING)
     add_test(NAME PluginEditorTests COMMAND MidiMapperTests editor)
     add_test(NAME EditorColoursTests COMMAND MidiMapperTests colours)
     add_test(NAME ChordNamerTests COMMAND MidiMapperTests chord)
+    add_test(NAME SoundTests COMMAND MidiMapperTests sound)
 endif()

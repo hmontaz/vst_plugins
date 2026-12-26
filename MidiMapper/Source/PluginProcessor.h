@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MidiMappingEngine.h"
+#include "SoundEngine.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
@@ -21,7 +22,7 @@ public:
     const juce::String getName() const override { return "MIDI Mapper"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
-    bool isMidiEffect() const override { return true; }
+    bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -42,6 +43,10 @@ public:
     bool isLatchEnabled() const;
     void setMonitorEnabled(bool enabled);
     bool isMonitorEnabled() const;
+    void setInputMonitorEnabled(bool enabled);
+    bool isInputMonitorEnabled() const;
+    void setSound(SoundPreset sound) noexcept;
+    SoundPreset getSound() const noexcept;
     void requestMonitor(int row, std::uint64_t revision) noexcept;
     void setEditorSize(int width, int height) noexcept;
     std::pair<int, int> getEditorSize() const noexcept;
@@ -67,6 +72,8 @@ private:
 
     MappingStore mappingStore;
     MidiMappingEngine mappingEngine;
+    SoundEngine soundEngine;
+    std::atomic<SoundPreset> sound { SoundPreset::piano };
     std::atomic<std::uint64_t> matchSequence { 0 };
     std::atomic<std::uint64_t> matchRevision { 0 };
     std::atomic<int> matchRow { -1 };

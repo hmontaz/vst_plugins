@@ -15,7 +15,10 @@ int main(int argc, char* argv[])
         runEditorColoursTests(check);
     if (suite.empty() || suite == "chord")
         runChordNamerTests(check);
-    if (! suite.empty() && suite != "processor" && suite != "editor" && suite != "colours" && suite != "chord")
+    if (suite.empty() || suite == "sound")
+        runSoundTests(check);
+    if (! suite.empty() && suite != "processor" && suite != "editor" && suite != "colours" && suite != "chord"
+        && suite != "sound")
     {
         std::cerr << "Unknown test suite: " << suite << '\n';
         return 1;

@@ -28,6 +28,7 @@ void MappingStore::replaceState(std::vector<NoteMapping> mappings, const Mapping
     next->mappings = std::move(mappings);
     next->latchEnabled = settings.latchEnabled;
     next->monitorEnabled = settings.monitorEnabled;
+    next->inputMonitorEnabled = settings.inputMonitorEnabled;
     ++next->panicGeneration;
     publish(std::move(next));
 }
@@ -39,6 +40,17 @@ void MappingStore::setMonitorEnabled(bool enabled)
         return;
     auto next = std::make_unique<RoutingState>(*current.load());
     next->monitorEnabled = enabled;
+    publish(std::move(next));
+}
+
+void MappingStore::setInputMonitorEnabled(bool enabled)
+{
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (current.load()->inputMonitorEnabled == enabled)
+        return;
+    auto next = std::make_unique<RoutingState>(*current.load());
+    next->inputMonitorEnabled = enabled;
+    ++next->panicGeneration;
     publish(std::move(next));
 }
 

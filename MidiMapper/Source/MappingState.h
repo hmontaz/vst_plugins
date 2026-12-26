@@ -4,6 +4,19 @@
 #include <array>
 #include <vector>
 
+enum class SoundPreset
+{
+    none,
+    electricPiano,
+    hollowPad,
+    piano,
+    sweepPad,
+    churchOrgan,
+    rockOrgan,
+    string,
+    brass
+};
+
 struct NoteMapping
 {
     juce::String title;
@@ -25,6 +38,8 @@ struct Settings
     bool monitorEnabled = false;
     int windowWidth = 0;
     int windowHeight = 0;
+    SoundPreset sound = SoundPreset::none;
+    bool inputMonitorEnabled = false;
 };
 
 juce::MemoryBlock serialize(const std::vector<NoteMapping>& mappings, const Settings& settings);

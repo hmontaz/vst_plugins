@@ -11,6 +11,7 @@ struct RoutingState
     bool editing = false;
     bool latchEnabled = false;
     bool monitorEnabled = false;
+    bool inputMonitorEnabled = true;
     std::uint64_t panicGeneration = 0;
     std::uint64_t revision = 0;
 };
@@ -25,6 +26,7 @@ public:
     void replaceState(std::vector<NoteMapping> mappings, const MappingState::Settings& settings);
     void setLatchEnabled(bool enabled);
     void setMonitorEnabled(bool enabled);
+    void setInputMonitorEnabled(bool enabled);
     bool replaceMappingsIfRevision(std::vector<NoteMapping> mappings, std::uint64_t expectedRevision);
     bool beginEditing(std::uint64_t expectedRevision, std::uint64_t& editingRevision);
     void setEditing(bool editing);

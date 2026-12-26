@@ -21,6 +21,8 @@ void MidiMappingEngine::reset() noexcept
         channel.fill(0);
     for (auto& channel : passthroughInputs)
         channel.fill(0);
+    for (auto& channel : outputNotesSent)
+        channel.fill(0);
     monitorNotes.reset();
     monitorRemainingSamples = 0;
     monitorChannel = 0;
@@ -45,8 +47,9 @@ void MidiMappingEngine::releaseInput(int channel, int note, int samplePosition)
         if (input.outputNotes.test(static_cast<std::size_t>(outputNote)))
         {
             auto& count = references[static_cast<std::size_t>(outputNote)];
-            if (--count == 0)
-                outputBuffer.addEvent(juce::MidiMessage::noteOff(input.outputChannel, outputNote), samplePosition);
+            if (--count == 0 && passthroughInputs[static_cast<std::size_t>(input.outputChannel - 1)]
+                                                   [static_cast<std::size_t>(outputNote)] == 0)
+                releaseOutput(input.outputChannel, outputNote, samplePosition);
         }
     input.outputNotes.reset();
     input.outputChannel = 0;
@@ -62,8 +65,9 @@ void MidiMappingEngine::releaseMonitor(int samplePosition)
         if (monitorNotes.test(static_cast<std::size_t>(note)))
         {
             auto& count = references[static_cast<std::size_t>(note)];
-            if (--count == 0)
-                outputBuffer.addEvent(juce::MidiMessage::noteOff(monitorChannel, note), samplePosition);
+            if (--count == 0 && passthroughInputs[static_cast<std::size_t>(monitorChannel - 1)]
+                                                   [static_cast<std::size_t>(note)] == 0)
+                releaseOutput(monitorChannel, note, samplePosition);
         }
     monitorNotes.reset();
     monitorRemainingSamples = 0;
@@ -80,12 +84,56 @@ void MidiMappingEngine::startMonitor(const NoteMapping& mapping, std::int64_t du
         if (mapping.outputNotes[static_cast<std::size_t>(note)])
         {
             monitorNotes.set(static_cast<std::size_t>(note));
-            if (references[static_cast<std::size_t>(note)]++ == 0)
+            if (references[static_cast<std::size_t>(note)]++ == 0
+                && passthroughInputs[static_cast<std::size_t>(monitorChannel - 1)]
+                                    [static_cast<std::size_t>(note)] == 0)
+            {
                 outputBuffer.addEvent(juce::MidiMessage::noteOn(
                     monitorChannel, note, static_cast<juce::uint8>(MonitorSettings::velocity)), 0);
+                ++outputNotesSent[static_cast<std::size_t>(monitorChannel - 1)][static_cast<std::size_t>(note)];
+            }
         }
     if (monitorNotes.none())
         monitorChannel = 0;
+}
+
+void MidiMappingEngine::releaseOutput(int channel, int note, int samplePosition)
+{
+    auto& sent = outputNotesSent[static_cast<std::size_t>(channel - 1)][static_cast<std::size_t>(note)];
+    while (sent != 0)
+    {
+        outputBuffer.addEvent(juce::MidiMessage::noteOff(channel, note), samplePosition);
+        --sent;
+    }
+}
+
+void MidiMappingEngine::forwardPassthrough(const juce::MidiMessage& message,
+                                          const juce::MidiMessageMetadata& metadata)
+{
+    const auto channel = static_cast<std::size_t>(message.getChannel() - 1);
+    if (message.isNoteOn() || message.isNoteOff())
+    {
+        const auto note = static_cast<std::size_t>(message.getNoteNumber());
+        if (outputReferences[channel][note] != 0)
+            return;
+        auto& sent = outputNotesSent[channel][note];
+        outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+        if (message.isNoteOn())
+            ++sent;
+        else
+        {
+            if (sent != 0)
+                --sent;
+            if (passthroughInputs[channel][note] == 0)
+                releaseOutput(message.getChannel(), message.getNoteNumber(), metadata.samplePosition);
+        }
+    }
+    else
+    {
+        if (message.isAllNotesOff() || message.isAllSoundOff())
+            outputNotesSent[channel].fill(0);
+        outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+    }
 }
 
 std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const RoutingState& routing, int numSamples,
@@ -128,7 +176,7 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
         }
         if ((message.isAllNotesOff() || message.isAllSoundOff()) && channel == monitorChannel)
             releaseMonitor(metadata.samplePosition);
-        if (routing.editing)
+        if (routing.editing || routing.inputMonitorEnabled)
         {
             auto& passed = passthroughInputs[static_cast<std::size_t>(channel - 1)];
             if (message.isNoteOn())
@@ -141,7 +189,7 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
             }
             else if (message.isAllNotesOff() || message.isAllSoundOff())
                 passed.fill(0);
-            outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+            forwardPassthrough(message, metadata);
         }
         else if (message.isNoteOn())
         {
@@ -160,7 +208,7 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
             if (passed != 0)
             {
                 ++passed;
-                outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+                forwardPassthrough(message, metadata);
                 continue;
             }
             if (routing.latchEnabled)
@@ -191,8 +239,12 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
                     {
                         input.outputNotes.set(static_cast<std::size_t>(outputNote));
                         if (references[static_cast<std::size_t>(outputNote)]++ == 0)
+                        {
                             outputBuffer.addEvent(juce::MidiMessage::noteOn(
                                 input.outputChannel, outputNote, message.getVelocity()), metadata.samplePosition);
+                            ++outputNotesSent[static_cast<std::size_t>(input.outputChannel - 1)]
+                                             [static_cast<std::size_t>(outputNote)];
+                        }
                     }
                 break;
             }
@@ -204,7 +256,7 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
             if (passed != 0)
             {
                 --passed;
-                outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
+                forwardPassthrough(message, metadata);
             }
             else if (! routing.latchEnabled)
                 releaseInput(channel, note, metadata.samplePosition);
@@ -226,6 +278,7 @@ std::optional<int> MidiMappingEngine::process(juce::MidiBuffer& midi, const Rout
                     releaseInput(channel, note, metadata.samplePosition);
                 }
                 passthroughInputs[static_cast<std::size_t>(channel - 1)].fill(0);
+                outputNotesSent[static_cast<std::size_t>(channel - 1)].fill(0);
             }
             outputBuffer.addEvent(metadata.data, metadata.numBytes, metadata.samplePosition);
         }

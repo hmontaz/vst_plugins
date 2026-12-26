@@ -20,3 +20,4 @@ void runPluginProcessorTests(TestContext&);
 void runPluginEditorTests(TestContext&);
 void runEditorColoursTests(TestContext&);
 void runChordNamerTests(TestContext&);
+void runSoundTests(TestContext&);
